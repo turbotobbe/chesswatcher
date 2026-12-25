@@ -42,6 +42,7 @@ class LiveActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var camera: CameraDevice? = null
+    private var opening = false // a second open would disconnect the first
     private var model: PieceModel? = null
     private var modelError: String? = null
     private var busy = false
@@ -161,31 +162,55 @@ class LiveActivity : Activity() {
 
     @SuppressLint("MissingPermission")
     private fun openCamera() {
-        if (camera != null || !preview.isAvailable) return
+        if (opening || camera != null || !preview.isAvailable) return
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         val manager = getSystemService(CameraManager::class.java)
         val id = manager.cameraIdList.firstOrNull {
             manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         } ?: return
+        opening = true
         manager.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(device: CameraDevice) {
+                opening = false
                 if (!visible) return device.close()
                 camera = device
                 val texture = preview.surfaceTexture ?: return
                 texture.setDefaultBufferSize(1280, 720)
                 val surface = Surface(texture)
-                val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
-                @Suppress("DEPRECATION")
-                device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
-                    override fun onConfigured(session: CameraCaptureSession) {
-                        if (camera === device) session.setRepeatingRequest(request.build(), null, null)
-                    }
-                    override fun onConfigureFailed(session: CameraCaptureSession) { status.text = "Camera failed to start." }
-                }, main)
+                try {
+                    val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
+                    @Suppress("DEPRECATION")
+                    device.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(session: CameraCaptureSession) {
+                            if (camera !== device) return
+                            try {
+                                session.setRepeatingRequest(request.build(), null, null)
+                            } catch (e: Exception) {
+                                cameraFailed(device, e.message)
+                            }
+                        }
+                        override fun onConfigureFailed(session: CameraCaptureSession) = cameraFailed(device, "setup")
+                    }, main)
+                } catch (e: Exception) {
+                    cameraFailed(device, e.message)
+                }
             }
-            override fun onDisconnected(device: CameraDevice) { device.close(); camera = null }
-            override fun onError(device: CameraDevice, error: Int) { device.close(); camera = null; status.text = "Camera error $error" }
+            override fun onDisconnected(device: CameraDevice) {
+                opening = false
+                device.close()
+                if (camera === device) camera = null
+            }
+            override fun onError(device: CameraDevice, error: Int) {
+                opening = false
+                cameraFailed(device, "error $error")
+            }
         }, main)
+    }
+
+    private fun cameraFailed(device: CameraDevice, reason: String?) {
+        device.close()
+        if (camera === device) camera = null
+        status.text = "The camera failed to start ($reason). Go back and open Live again."
     }
 
     /** Takes one picture from the preview and processes it in the background. */
