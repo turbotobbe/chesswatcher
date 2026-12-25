@@ -8,6 +8,7 @@ import android.view.View
 /** Shows a video frame and collects taps on the corners a1, h1, h8, a8 in that order. */
 class CornerView(context: Context, private val onChange: () -> Unit) : View(context) {
     val corners = ArrayList<PointF>() // in bitmap pixels
+    var onFourth: () -> Unit = {}
     var bitmap: Bitmap? = null
         set(value) { field = value; invalidate() }
 
@@ -48,6 +49,7 @@ class CornerView(context: Context, private val onChange: () -> Unit) : View(cont
             corners.add(PointF(p[0], p[1]))
             invalidate()
             onChange()
+            if (corners.size == 4) onFourth()
         }
         return true
     }

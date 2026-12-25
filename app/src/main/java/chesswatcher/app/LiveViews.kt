@@ -15,7 +15,8 @@ class PreviewView(context: Context) : TextureView(context) {
 }
 
 private fun cover(w: Int, h: Int, set: (Int, Int) -> Unit) {
-    val ratio = 9f / 16f
+    // The camera picture is 9:16 standing up and 16:9 lying down.
+    val ratio = if (View.MeasureSpec.getSize(w) > View.MeasureSpec.getSize(h)) 16f / 9f else 9f / 16f
     val width = maxOf(View.MeasureSpec.getSize(w), (View.MeasureSpec.getSize(h) * ratio).toInt())
     set(width, (width / ratio).toInt())
 }
@@ -30,6 +31,8 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
     private val names = listOf("a1", "h1", "h8", "a8")
     private var dragged = -1
+    var onFourth: () -> Unit = {}
+    private var placedFourth = false
 
     override fun onMeasure(w: Int, h: Int) = cover(w, h, ::setMeasuredDimension)
 
@@ -105,6 +108,7 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
                 if (dragged < 0 && corners.size < 4) {
                     corners.add(PointF(event.x, event.y))
                     dragged = corners.size - 1
+                    placedFourth = corners.size == 4
                 }
             }
             MotionEvent.ACTION_MOVE -> if (dragged >= 0) corners[dragged].set(event.x, event.y)
@@ -112,6 +116,10 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
         }
         invalidate()
         if (event.action != MotionEvent.ACTION_MOVE) onChange()
+        if (event.action == MotionEvent.ACTION_UP && placedFourth) {
+            placedFourth = false
+            onFourth()
+        }
         return true
     }
 }
@@ -120,43 +128,26 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
 class DiagramView(context: Context) : View(context) {
     private var position = Position.start()
     private var last: Move? = null
-    private var mark = ""
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.DEFAULT_BOLD
-    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val pieces: Map<Char, Bitmap> = "KQRBNPkqrbnp".associateWith {
         val colour = if (it.isUpperCase()) 'l' else 'd'
         val id = resources.getIdentifier("piece_${it.lowercaseChar()}$colour", "drawable", context.packageName)
         BitmapFactory.decodeResource(resources, id)
     }
 
-    /** [san] of the last move decides which icon is shown; [doubt] means the app is not sure. */
-    fun show(position: Position, last: Move?, san: String, doubt: Boolean) {
+    fun show(position: Position, last: Move?) {
         this.position = position
         this.last = last
-        mark = when {
-            last == null -> ""
-            doubt -> "⚠"
-            '#' in san -> "#"
-            '+' in san -> "+"
-            '=' in san -> "★"
-            'x' in san -> "×"
-            san.startsWith("O-O") -> "⇄"
-            else -> ""
-        }
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         val cell = minOf(width, height) / 8f
-        val king = if (position.inCheck()) position.board.indexOf(if (position.whiteToMove) 'K' else 'k') else -1
         for (s in 0..63) {
             val x = s % 8 * cell
             val y = (7 - s / 8) * cell
             val dark = (s % 8 + s / 8) % 2 == 0
             paint.color = when {
-                s == king -> Color.rgb(229, 80, 70)
                 s == last?.from || s == last?.to -> if (dark) Color.rgb(186, 170, 60) else Color.rgb(240, 225, 110)
                 dark -> Color.rgb(150, 115, 85)
                 else -> Color.rgb(230, 210, 180)
@@ -165,17 +156,5 @@ class DiagramView(context: Context) : View(context) {
             val bitmap = pieces[position.board[s]] ?: continue
             canvas.drawBitmap(bitmap, null, RectF(x, y, x + cell, y + cell), paint)
         }
-        val to = last?.to ?: return
-        if (mark.isEmpty()) return
-        val radius = cell * 0.3f
-        val x = (to % 8 * cell + cell).coerceAtMost(8 * cell - radius)
-        val y = ((7 - to / 8) * cell).coerceAtLeast(radius)
-        paint.color = Color.parseColor(
-            when (mark) { "#", "+" -> "#C62828"; "×" -> "#EF6C00"; "⚠" -> "#6A1B9A"; else -> "#1565C0" },
-        )
-        canvas.drawCircle(x, y, radius, paint)
-        paint.color = Color.WHITE
-        paint.textSize = radius * 1.5f
-        canvas.drawText(mark, x, y + radius * 0.52f, paint)
     }
 }

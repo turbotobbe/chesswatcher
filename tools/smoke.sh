@@ -57,9 +57,23 @@ sleep 2
 tap "Video"
 sleep 8
 adb logcat -d > logcat.txt
-for f in live video; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
+# landscape: does the picture the app reads match what is on screen?
+adb shell am force-stop chesswatcher.app
+adb shell am start -W -n chesswatcher.app/.LiveActivity --ez dump true
+sleep 8
+tap "Turn screen"
+sleep 15
+adb exec-out screencap -p > wide.png
+adb pull /sdcard/Android/data/chesswatcher.app/files/picture.png picture.png
+for c in "20 25" "20 75" "55 75" "55 25"; do
+  set -- $c; adb shell input tap $((1560 * $1 / 100)) $((720 * $2 / 100)); sleep 1
+done
+sleep 8
+adb exec-out screencap -p > snapped.png
+adb logcat -d > logcat.txt
+for f in live video wide picture snapped; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
 echo "----- crash lines -----"
 grep -E -A40 'FATAL EXCEPTION|Fatal signal' logcat.txt | head -80
 echo "----- foreground -----"
 adb shell dumpsys activity activities | grep -E 'ResumedActivity' | tee resumed.txt
-grep -q VideoActivity resumed.txt && ! grep -qE 'FATAL EXCEPTION|Fatal signal' logcat.txt
+grep -q LiveActivity resumed.txt && ! grep -qE 'FATAL EXCEPTION|Fatal signal' logcat.txt

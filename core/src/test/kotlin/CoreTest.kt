@@ -46,6 +46,40 @@ fun film(game: List<Move>, seed: Long, skipEvery: Int = 0, fixed: Map<Int, Move>
     return t
 }
 
+/** Paints a chess board whose corners a1, h1, h8, a8 are at [c], pixel by pixel. */
+fun drawBoard(w: Int, h: Int, c: DoubleArray, r: Random): Gray {
+    // Inverse mapping by solving the 8 equations picture -> board.
+    val to = doubleArrayOf(0.0, 0.0, 8.0, 0.0, 8.0, 8.0, 0.0, 8.0)
+    val m = Array(8) { DoubleArray(9) }
+    for (i in 0..3) {
+        val x = c[2 * i]; val y = c[2 * i + 1]; val u = to[2 * i]; val v = to[2 * i + 1]
+        m[2 * i] = doubleArrayOf(x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u)
+        m[2 * i + 1] = doubleArrayOf(0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v)
+    }
+    for (col in 0..7) {
+        val pivot = (col..7).maxBy { kotlin.math.abs(m[it][col]) }
+        m[col] = m[pivot].also { m[pivot] = m[col] }
+        for (row in 0..7) if (row != col) {
+            val f = m[row][col] / m[col][col]
+            for (k in col..8) m[row][k] -= f * m[col][k]
+        }
+    }
+    val k = DoubleArray(8) { m[it][8] / m[it][it] }
+    return Gray(w, h, FloatArray(w * h) { p ->
+        val x = (p % w).toDouble(); val y = (p / w).toDouble()
+        val z = k[6] * x + k[7] * y + 1
+        val u = (k[0] * x + k[1] * y + k[2]) / z
+        val v = (k[3] * x + k[4] * y + k[5]) / z
+        var shade = 130.0
+        if (u >= 0 && u < 8 && v >= 0 && v < 8) {
+            shade = if ((u.toInt() + v.toInt()) % 2 == 0) 90.0 else 180.0
+            val du = u % 1 - 0.5; val dv = v % 1 - 0.5
+            if ((v < 2 || v >= 6) && du * du + dv * dv < 0.12) shade = if (v < 2) 230.0 else 30.0
+        }
+        (shade + r.nextGaussian() * 5).toFloat()
+    })
+}
+
 fun main() {
     val start = Position.start()
     check("perft start", listOf(1, 2, 3, 4).map { perft(start, it) } == listOf(20L, 400L, 8902L, 197281L))
@@ -90,6 +124,19 @@ fun main() {
     p = p.play(line[1])
     repeat(3) { u.add(render(p, r), 101_000L + it) }
     check("reading continues after undo", u.moves.map { it.move } == line.take(2))
+
+    // Grid snapping on a drawn board seen at an angle, with pieces and noise.
+    val truth = doubleArrayOf(150.0, 620.0, 640.0, 650.0, 540.0, 210.0, 230.0, 190.0)
+    val picture = drawBoard(800, 800, truth, Random(2))
+    val noise = Random(3)
+    var worst = 0.0
+    repeat(5) {
+        val tapped = DoubleArray(8) { truth[it] + (noise.nextDouble() - 0.5) * 50 }
+        val got = GridSnap.snap(picture, tapped).corners
+        for (i in 0..7) worst = maxOf(worst, kotlin.math.abs(got[i] - truth[i]))
+    }
+    check("grid snaps to the board (worst ${"%.1f".format(worst)} px)", worst < 6)
+    check("no board, low score", GridSnap.snap(Gray(800, 800, FloatArray(640000) { 100f }), truth).score < GridSnap.GOOD_SCORE)
 
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)

@@ -10,7 +10,7 @@ android {
         minSdk = 27
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.4"
+        versionName = "0.5"
     }
     signingConfigs {
         // The same key every build, so a new version installs over the old one.

@@ -3,6 +3,9 @@ package chesswatcher.app
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.PointF
+import android.view.ViewGroup
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -26,6 +29,7 @@ class VideoActivity : Activity() {
     private lateinit var analyse: Button
     private lateinit var moveList: ListView
     private val export = Export(this)
+    private lateinit var controls: LinearLayout
 
     private var video: Uri? = null
     private var startMs = 0L
@@ -48,6 +52,7 @@ class VideoActivity : Activity() {
         status = TextView(this).addTo()
         status.text = "Pick a recording of a game."
         corners = CornerView(this) { updateCornerHint() }.addTo(0, 3f)
+        corners.onFourth = { snapGrid() }
         seek = SeekBar(this).addTo()
         seek.setOnSeekBarChangeListener(onRelease { showFrame(seek.progress * 1000L) })
         analyse = actionButton("2. Find the moves", R.drawable.ic_play, "#2E7D32") { analyseVideo() }
@@ -63,7 +68,53 @@ class VideoActivity : Activity() {
         moveList = ListView(this).addTo(0, 2f)
         moveList.setOnItemClickListener { _, _, i, _ -> correct(i) }
         actionButton("3. Save or send", R.drawable.ic_send, "#1565C0") { sendGame() }.addTo()
-        setContentView(root)
+        controls = root
+        arrange()
+    }
+
+    /** Lying down, the picture goes to the left and everything else to the right. */
+    private fun arrange() {
+        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        (corners.parent as? ViewGroup)?.removeView(corners)
+        (controls.parent as? ViewGroup)?.removeView(controls)
+        if (!wide) {
+            controls.addView(corners, 2, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 3f))
+            moveList.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 2f)
+            setContentView(controls)
+            return
+        }
+        val screen = resources.displayMetrics
+        moveList.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, screen.heightPixels / 2)
+        val side = LinearLayout(this)
+        side.addView(corners, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        val scroll = ScrollView(this).apply { addView(controls) }
+        side.addView(scroll, LinearLayout.LayoutParams((screen.widthPixels * 0.4f).toInt(), LayoutParams.MATCH_PARENT))
+        setContentView(side)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        arrange()
+    }
+
+    private fun snapGrid() {
+        val picture = corners.bitmap ?: return
+        val tapped = corners.corners.map { PointF(it.x, it.y) }
+        status.text = "Snapping the grid to the board…"
+        analyse.isEnabled = false
+        thread {
+            val found = try { snapCorners(picture, tapped) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (corners.corners != tapped) return@runOnUiThread
+                if (found != null) {
+                    corners.corners.clear()
+                    corners.corners.addAll(found)
+                    corners.invalidate()
+                }
+                updateCornerHint()
+                if (found == null) status.text = "Could not find the edges. Check the corners."
+            }
+        }
     }
 
     private fun onRelease(action: () -> Unit) = object : SeekBar.OnSeekBarChangeListener {

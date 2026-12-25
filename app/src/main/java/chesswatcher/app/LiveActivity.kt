@@ -5,6 +5,11 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.view.ViewGroup
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.*
@@ -42,11 +47,17 @@ class LiveActivity : Activity() {
     private var camera: CameraDevice? = null
     private var opening = false // a second open would disconnect the first
     private var busy = false
+    private var snapping = false
+    private var snapMessage = ""
+    private var appliedRotation = -1
     private var playing = false
     private var visible = false
     private var startedAt = 0L
     private lateinit var start: Button
     private lateinit var redo: ImageButton
+    private lateinit var snap: ImageButton
+    private lateinit var turnScreen: ImageButton
+    private var orientationChoice = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
     private lateinit var reset: ImageButton
     private lateinit var undo: ImageButton
     private lateinit var send: ImageButton
@@ -59,6 +70,10 @@ class LiveActivity : Activity() {
 
     private val tick = object : Runnable {
         override fun run() {
+            turnPreview()
+            if (intent.getBooleanExtra("dump", false)) cameraPicture()?.let { picture ->
+                File(getExternalFilesDir(null), "picture.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
             look()
             main.postDelayed(this, EVERY_MS)
         }
@@ -73,49 +88,31 @@ class LiveActivity : Activity() {
             }
         }
         preview = PreviewView(this)
-        overlay = OverlayView(this) { updateHint() }
+        overlay = OverlayView(this) { snapMessage = ""; updateHint() }
+        overlay.onFourth = { snapGrid() }
         diagram = DiagramView(this)
         status = TextView(this)
         moveList = MoveList(this) { correct(it) }
         start = actionButton("Start game", R.drawable.ic_play, "#2E7D32") { startGame() }
         redo = iconButton("Set corners again", R.drawable.ic_corners, "#F57C00") { redoCorners() }
+        snap = iconButton("Snap grid to board", R.drawable.ic_magnet, "#00897B") { snapGrid() }
+        turnScreen = iconButton("Turn screen", R.drawable.ic_rotate, "#455A64") {
+            val lying = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            orientationChoice =
+                if (lying) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            requestedOrientation = orientationChoice
+        }
         reset = iconButton("Reset", R.drawable.ic_reset, "#C62828") { askReset() }
         undo = iconButton("Undo or correct last move", R.drawable.ic_undo, "#F57C00") { correct(tracker.moves.lastIndex) }
         send = iconButton("Save or send", R.drawable.ic_send, "#1565C0") { sendGame() }
         video = iconButton("Video", R.drawable.ic_video, "#8E24AA") {
             startActivity(Intent(this, VideoActivity::class.java))
         }
-        val dp = resources.displayMetrics.density
-        val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt()) }
-        for (b in listOf(video, redo, reset, undo, start, send)) {
-            val width = if (b === start) (170 * dp).toInt() else (60 * dp).toInt()
-            val height = if (b === start) (72 * dp).toInt() else (60 * dp).toInt()
-            buttons.addView(b, LinearLayout.LayoutParams(width, height).apply { setMargins((14 * dp).toInt(), 0, (14 * dp).toInt(), 0) })
-        }
-
         val shade = Color.argb(170, 0, 0, 0)
         status.setTextColor(Color.WHITE)
         status.textSize = 18f
         status.setBackgroundColor(shade)
-        status.setPadding(32, 64, 32, 24)
-
-        panel = LinearLayout(this).apply { setBackgroundColor(shade) }
-        val half = resources.displayMetrics.widthPixels / 2
-        panel.addView(diagram, LinearLayout.LayoutParams(half, half))
-        moveList.setPadding((8 * dp).toInt(), 0, (4 * dp).toInt(), 0)
-        panel.addView(moveList, LinearLayout.LayoutParams(0, half, 1f))
-
-        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        controls.addView(panel)
-        controls.addView(buttons)
-
-        // Camera behind, filling the screen; text and buttons on top.
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        root.addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        setContentView(root)
+        arrange()
 
         updateHint()
         demo(intent.getStringExtra("demo"))
@@ -123,6 +120,95 @@ class LiveActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
         }
     }
+
+    /** Camera behind, filling the screen; text and buttons on top (portrait) or to the side (landscape). */
+    private fun arrange() {
+        val metrics = resources.displayMetrics
+        val dp = metrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val shade = Color.argb(170, 0, 0, 0)
+        val all = listOf(video, redo, snap, reset, undo, start, send)
+        for (v in all + listOf(turnScreen, preview, overlay, status, diagram, moveList)) (v.parent as? ViewGroup)?.removeView(v)
+
+        val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, px(8), 0, px(8)) }
+        for (b in all) {
+            val width = if (b === start) px(if (wide) 104 else 140) else px(52)
+            val height = if (b === start) px(68) else px(52)
+            val gap = px(if (wide) 4 else 6)
+            buttons.addView(b, LinearLayout.LayoutParams(width, height).apply { setMargins(gap, 0, gap, 0) })
+        }
+
+        panel = LinearLayout(this).apply { setBackgroundColor(shade) }
+        moveList.setPadding(px(8), 0, px(4), 0)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        status.setPadding(px(12), px(if (wide) 8 else 24), px(12), px(8))
+
+        if (wide) {
+            // Diagram above the move list in a column on the right.
+            val column = (metrics.widthPixels * 0.36f).toInt()
+            val board = minOf(column, (metrics.heightPixels * 0.55f).toInt())
+            panel.orientation = LinearLayout.VERTICAL
+            panel.gravity = Gravity.CENTER_HORIZONTAL
+            panel.addView(diagram, LinearLayout.LayoutParams(board, board))
+            panel.addView(moveList, LinearLayout.LayoutParams(-1, 0, 1f))
+            controls.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
+            controls.addView(buttons, LinearLayout.LayoutParams(-1, -2))
+            root.addView(status, FrameLayout.LayoutParams(metrics.widthPixels - column, -2, Gravity.TOP or Gravity.LEFT))
+            // Before the game only the buttons show, so the board stays free.
+            root.addView(controls, FrameLayout.LayoutParams(column, -1, Gravity.RIGHT))
+        } else {
+            val half = metrics.widthPixels / 2
+            panel.addView(diagram, LinearLayout.LayoutParams(half, half))
+            panel.addView(moveList, LinearLayout.LayoutParams(0, half, 1f))
+            controls.addView(panel)
+            controls.addView(buttons)
+            root.addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        }
+        if (wide) controls.gravity = Gravity.BOTTOM
+        status.setPadding(status.paddingLeft, status.paddingTop, if (wide) px(12) else px(70), status.paddingBottom)
+        root.addView(turnScreen, FrameLayout.LayoutParams(px(48), px(48), Gravity.TOP or Gravity.RIGHT).apply {
+            setMargins(0, px(if (wide) 8 else 20), px(10), 0)
+        })
+        setContentView(root)
+        appliedRotation = -1
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Corners belong to the old picture. During a game the orientation is locked.
+        if (!playing) overlay.corners.clear()
+        arrange()
+        showGame()
+        updateHint()
+    }
+
+    /** The preview is upright in portrait by itself; turned screens need a correction. */
+    private fun turnPreview() {
+        @Suppress("DEPRECATION")
+        val rotation = windowManager.defaultDisplay.rotation
+        if (rotation == appliedRotation || preview.width == 0) return
+        // Turned the other way round without a new layout: the corners no longer fit.
+        if (appliedRotation >= 0 && !playing) { overlay.corners.clear(); updateHint() }
+        appliedRotation = rotation
+        val w = preview.width.toFloat()
+        val h = preview.height.toFloat()
+        val turn = Matrix()
+        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+            turn.setScale(h / w, w / h, w / 2, h / 2)
+            turn.postRotate(90f * (rotation - 2), w / 2, h / 2)
+        } else if (rotation == Surface.ROTATION_180) {
+            turn.setRotate(180f, w / 2, h / 2)
+        }
+        preview.setTransform(turn)
+    }
+
+    /** What the preview shows on screen, without the overlay. */
+    private fun cameraPicture(): Bitmap? = preview.getBitmap(preview.width, preview.height)
 
     override fun onResume() {
         super.onResume()
@@ -217,7 +303,7 @@ class LiveActivity : Activity() {
     /** While playing, takes a picture from the preview and processes it in the background. */
     private fun look() {
         if (!playing || busy || !preview.isAvailable || overlay.corners.size < 4) return
-        val picture = preview.getBitmap(preview.width, preview.height) ?: return
+        val picture = cameraPicture() ?: return
         val corners = overlay.corners.toList()
         val time = SystemClock.elapsedRealtime() - startedAt
         val game = startedAt
@@ -233,9 +319,6 @@ class LiveActivity : Activity() {
                 tracker.add(board, time)
                 if (tracker.moves.size == before) return@post
                 showGame()
-                for (ply in before until tracker.moves.size) {
-                    if (tracker.moves[ply].move.promotion != null) askPromotion(ply)
-                }
             }
         }
     }
@@ -243,9 +326,11 @@ class LiveActivity : Activity() {
     private fun updateHint() {
         val count = overlay.corners.size
         fun show(view: View, visible: Boolean) { view.visibility = if (visible) View.VISIBLE else View.GONE }
-        show(start, !playing && count == 4)
+        show(start, !playing && count == 4 && !snapping)
         show(video, !playing)
+        show(turnScreen, !playing)
         show(redo, !playing && count > 0)
+        show(snap, !playing && count == 4 && !snapping)
         show(reset, playing)
         show(undo, playing && tracker.moves.isNotEmpty())
         show(send, playing && tracker.moves.isNotEmpty())
@@ -254,8 +339,38 @@ class LiveActivity : Activity() {
         status.text = when {
             playing && tracker.moves.isEmpty() -> "Game started. Make your move."
             playing -> "${tracker.moves.size} moves read. Tap a move to correct it."
-            count == 4 -> "Check the letters. Drag a corner to adjust, then press Start game."
+            snapping -> "Snapping the grid to the board…"
+            count == 4 -> "${snapMessage}Check the grid. Drag a corner to adjust, then press Start game."
             else -> "Tap the outer corner of ${CORNERS[count]} (${count + 1} of 4)."
+        }
+    }
+
+    /** Moves the tapped corners onto the board's real edges. */
+    private fun snapGrid() {
+        if (playing || snapping || overlay.corners.size < 4) return
+        val picture = cameraPicture() ?: return
+        val tapped = overlay.corners.map { PointF(it.x, it.y) }
+        snapping = true
+        overlay.locked = true
+        updateHint()
+        worker.execute {
+            val found = try { snapCorners(picture, tapped) } catch (e: Exception) { null }
+            picture.recycle()
+            main.post {
+                snapping = false
+                overlay.locked = false
+                // The corners may have been cleared or the screen turned in the meantime.
+                if (overlay.corners == tapped) {
+                    if (found == null) {
+                        snapMessage = "Could not find the edges. "
+                    } else {
+                        snapMessage = "Snapped. "
+                        overlay.corners.clear()
+                        overlay.corners.addAll(found)
+                    }
+                }
+                updateHint()
+            }
         }
     }
 
@@ -264,6 +379,8 @@ class LiveActivity : Activity() {
         startedAt = SystemClock.elapsedRealtime()
         playing = true
         overlay.locked = true
+        // The picture must not turn during a game.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         showGame()
         updateHint()
     }
@@ -282,6 +399,7 @@ class LiveActivity : Activity() {
         fun end(keepCorners: Boolean) {
             playing = false
             overlay.locked = false
+            requestedOrientation = orientationChoice
             if (!keepCorners) overlay.corners.clear()
             tracker = Tracker()
             showGame()
@@ -295,7 +413,7 @@ class LiveActivity : Activity() {
     private fun showGame() {
         val sans = Pgn.sanList(tracker.moves.map { it.move })
         val last = tracker.moves.lastOrNull()
-        diagram.show(tracker.position, last?.move, sans.lastOrNull() ?: "", last?.uncertain == true)
+        diagram.show(tracker.position, last?.move)
         overlay.position = tracker.position
         moveList.show(sans.mapIndexed { i, s -> if (tracker.moves[i].uncertain) "$s ⚠" else s })
         if (playing) updateHint()
@@ -322,18 +440,6 @@ class LiveActivity : Activity() {
                 // The game may have been reset while the list was open.
                 if (tracker.moves.getOrNull(ply)?.move != current) return@setItems
                 tracker.correct(ply, if (i == 0) null else legal[i - 1])
-                showGame()
-            }.show()
-    }
-
-    /** The camera cannot tell the promoted pieces apart, so ask. */
-    private fun askPromotion(ply: Int) {
-        val read = tracker.moves[ply].move
-        val choices = listOf("Queen" to 'Q', "Knight" to 'N', "Rook" to 'R', "Bishop" to 'B')
-        AlertDialog.Builder(this).setTitle("Pawn promoted to?").setCancelable(false)
-            .setItems(choices.map { it.first }.toTypedArray()) { _, i ->
-                if (tracker.moves.getOrNull(ply)?.move != read) return@setItems
-                tracker.correct(ply, read.copy(promotion = choices[i].second))
                 showGame()
             }.show()
     }

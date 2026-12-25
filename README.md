@@ -12,17 +12,17 @@ Reads a video of an over-the-board game and saves it as PGN. Kotlin, Android 8.1
 ## Live game (the start screen)
 
 1. Set up the stand with the pieces in the starting position.
-2. Tap the outer corners of a1, h1, h8 and a8. Drag a corner to adjust.
+2. Tap roughly on the outer corners of a1, h1, h8 and a8. The grid snaps to the board. Drag a
+   corner to adjust; the magnet button snaps again.
 3. Check that the piece letters sit on the right squares, then press "Start game".
-4. Play. The app asks which piece a pawn was promoted to. Don't move the phone during a game.
+4. Play. A promotion is taken to be a queen (tap the move to change it). Don't move the phone
+   during a game.
 
 - Undo button (curved arrow): correct or remove the last move.
 - Tap any move in the list to correct it.
 - Send button (paper plane): names and result, then Lichess, a file or share.
   Games sent to Lichess can be seen by anyone who has the link.
 - Reset button (round arrow): new game, or set the corners again.
-
-Marks on the diagram: × capture, + check, # mate, ⇄ castling, ★ promotion, ⚠ the app is unsure.
 
 ## From a video
 
@@ -34,6 +34,7 @@ then "Find the moves". Save or share the PGN.
 - The video screen is not yet tested on real video.
 - Moves are read from square changes and chess rules; pieces are not recognised by sight.
 - Under-promotion must be corrected by hand (a queen is assumed).
+- Turn the phone to portrait or landscape before tapping the corners.
 - Very fast play will lose moves.
 
 ## Build
