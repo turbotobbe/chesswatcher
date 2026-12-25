@@ -11,7 +11,10 @@ android {
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "0.2"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (System.getenv("EMULATOR") != null) abiFilters += "x86_64"
+        }
     }
     signingConfigs {
         // The same key every build, so a new version installs over the old one.
