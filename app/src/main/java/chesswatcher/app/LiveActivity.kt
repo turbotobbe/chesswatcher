@@ -12,6 +12,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.graphics.Color
+import android.graphics.PointF
+import android.view.Gravity
+import android.view.View
 import android.view.Surface
 import android.view.ViewGroup.LayoutParams
 import android.view.WindowManager
@@ -22,6 +26,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.hypot
 
 private const val EVERY_MS = 500L
 private const val SAVE_LIVE = 3
@@ -43,6 +48,14 @@ class LiveActivity : Activity() {
     private var playing = false
     private var visible = false
     private var startedAt = 0L
+    private var searching = true
+    private var confirmed = false
+    private var lastFound: List<PointF>? = null
+    private lateinit var confirm: Button
+    private lateinit var turn: Button
+    private lateinit var fix: Button
+    private lateinit var pgnButton: Button
+    private lateinit var panel: LinearLayout
 
     // Only touched on the main thread.
     private val frames = ArrayList<Pair<Long, BoardFrame>>()
@@ -67,39 +80,39 @@ class LiveActivity : Activity() {
         fun button(label: String, action: () -> Unit) =
             Button(this).apply { text = label; setOnClickListener { action() } }
 
-        // The overlay must be exactly as big as the preview, so taps and picture line up.
-        val camera = object : FrameLayout(this) {
-            override fun onMeasure(w: Int, h: Int) {
-                preview.measure(w, h)
-                super.onMeasure(
-                    MeasureSpec.makeMeasureSpec(preview.measuredWidth, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(preview.measuredHeight, MeasureSpec.EXACTLY),
-                )
-            }
-        }
-        camera.addView(preview)
-        camera.addView(overlay)
-
+        confirm = button("Corners OK") { confirmCorners() }
+        turn = button("Turn") { turnCorners() }
         start = button("Start game") { startGame() }
-        start.isEnabled = false
+        fix = button("Fix a move") { pickPly() }
+        pgnButton = button("PGN") { export() }
         val buttons = LinearLayout(this)
-        for (b in listOf(
-            button("Corners") { restart() },
-            start,
-            button("Fix a move") { pickPly() },
-            button("PGN") { export() },
-        )) buttons.addView(b, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        for (b in listOf(button("Find again") { restart() }, turn, confirm, start, fix, pgnButton)) {
+            buttons.addView(b, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
 
-        val bottom = LinearLayout(this)
-        bottom.addView(diagram, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        val shade = Color.argb(170, 0, 0, 0)
+        status.setTextColor(Color.WHITE)
+        status.textSize = 18f
+        status.setBackgroundColor(shade)
+        status.setPadding(32, 64, 32, 24)
+        moveText.setTextColor(Color.WHITE)
+
+        panel = LinearLayout(this).apply { setBackgroundColor(shade) }
+        val half = resources.displayMetrics.widthPixels * 2 / 5
+        panel.addView(diagram, LinearLayout.LayoutParams(half, half))
         val scroll = ScrollView(this).apply { addView(moveText); setPadding(16, 0, 0, 0) }
-        bottom.addView(scroll, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        panel.addView(scroll, LinearLayout.LayoutParams(0, half, 1f))
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 16, 16, 16) }
-        root.addView(camera, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, 0, 1f))
-        root.addView(status)
-        root.addView(buttons)
-        root.addView(bottom, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, resources.displayMetrics.widthPixels / 2))
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        controls.addView(panel)
+        controls.addView(buttons)
+
+        // Camera behind, filling the screen; text and buttons on top.
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
 
         try {
@@ -177,8 +190,10 @@ class LiveActivity : Activity() {
 
     /** Takes one picture from the preview and processes it in the background. */
     private fun look() {
-        val toBoard = overlay.toBoard() ?: return
         if (busy || !preview.isAvailable) return
+        if (!confirmed && searching) return findCorners()
+        if (!confirmed) return
+        val toBoard = overlay.toBoard() ?: return
         val picture = preview.getBitmap(preview.width, preview.height) ?: return
         val corners = overlay.corners.toList()
         val time = SystemClock.elapsedRealtime() - startedAt
@@ -209,8 +224,45 @@ class LiveActivity : Activity() {
         }
     }
 
+    /** Looks for the board; two pictures in a row must agree before the result is shown. */
+    private fun findCorners() {
+        if (!CornerFinder.ready) {
+            searching = false
+            status.text = "Automatic search is unavailable. Tap a1, h1, h8, a8."
+            return
+        }
+        val picture = preview.getBitmap(preview.width, preview.height) ?: return
+        busy = true
+        worker.execute {
+            val found = try { CornerFinder.find(picture) } catch (e: Exception) { null }
+            picture.recycle()
+            main.post {
+                busy = false
+                // The user may have started tapping corners while we were looking.
+                if (!searching || overlay.corners.isNotEmpty() || found == null) return@post
+                val last = lastFound
+                lastFound = found
+                if (last != null && found.indices.all { hypot(found[it].x - last[it].x, found[it].y - last[it].y) < 20f }) {
+                    searching = false
+                    overlay.setCorners(found)
+                }
+            }
+        }
+    }
+
+    private fun turnCorners() {
+        val c = overlay.corners.toList()
+        if (c.size == 4) overlay.setCorners(c.drop(1) + c.take(1))
+    }
+
+    private fun confirmCorners() {
+        confirmed = true
+        overlay.locked = true
+        updateHint()
+    }
+
     private fun showStatus() {
-        if (overlay.corners.size < 4) return
+        if (!confirmed) return
         val position = tracker.position
         val agree = (0..63).count { (overlay.seen[it] ?: '.') == position.board[it] }
         val check = when {
@@ -221,9 +273,21 @@ class LiveActivity : Activity() {
     }
 
     private fun updateHint() {
-        val next = listOf("a1", "h1", "h8", "a8").getOrNull(overlay.corners.size)
-        start.isEnabled = next == null && !playing
-        if (next != null) status.text = "Tap the outer corner of $next." else showStatus()
+        val count = overlay.corners.size
+        if (count > 0) searching = false
+        fun show(view: View, visible: Boolean) { view.visibility = if (visible) View.VISIBLE else View.GONE }
+        show(confirm, !confirmed && count == 4)
+        show(turn, !confirmed && count == 4)
+        show(start, confirmed && !playing)
+        show(fix, playing)
+        show(pgnButton, playing)
+        show(panel, playing)
+        if (confirmed) return showStatus()
+        status.text = when {
+            count == 4 -> "Check that a1 is at White's left. Drag a corner to adjust, or press Turn."
+            count > 0 -> "Tap the outer corner of ${listOf("a1", "h1", "h8", "a8")[count]}."
+            else -> "Looking for the board. Set up the pieces in the starting position. You can also tap a1 yourself."
+        }
     }
 
     private fun startGame() {
@@ -231,15 +295,17 @@ class LiveActivity : Activity() {
         tracker = Tracker()
         startedAt = SystemClock.elapsedRealtime()
         playing = true
-        overlay.locked = true
-        start.isEnabled = false
         showGame()
+        updateHint()
     }
 
     /** Set the corners again. A running game is only discarded after a question. */
     private fun restart() {
         val reset = {
             playing = false
+            confirmed = false
+            searching = true
+            lastFound = null
             overlay.locked = false
             overlay.corners.clear()
             overlay.seen = emptyMap()

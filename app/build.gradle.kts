@@ -10,7 +10,8 @@ android {
         minSdk = 27
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1"
+        versionName = "0.2"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -20,5 +21,6 @@ android {
 }
 dependencies {
     implementation(project(":core"))
+    implementation("org.opencv:opencv:4.10.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 }

@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         fun button(label: String, action: () -> Unit) =
             Button(this).apply { text = label; setOnClickListener { action() } }
 
-        button("Live game (camera)") { startActivity(Intent(this, LiveActivity::class.java)) }.addTo()
+        button("Live") { startActivity(Intent(this, LiveActivity::class.java)) }.addTo()
         button("1. Choose video") { pickVideo() }.addTo()
         status = TextView(this).addTo()
         status.text = "Pick a recording of a game."

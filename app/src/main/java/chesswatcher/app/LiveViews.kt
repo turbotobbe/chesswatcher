@@ -5,18 +5,18 @@ import android.graphics.*
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
+import kotlin.math.hypot
 import chesswatcher.core.Position
 
-/** Camera preview that keeps the camera's shape (width : height). */
+/** Camera preview that fills the screen, keeping the camera's shape (width : height). */
 class PreviewView(context: Context) : TextureView(context) {
-    var ratio = 9f / 16f
-    override fun onMeasure(w: Int, h: Int) {
-        var width = MeasureSpec.getSize(w)
-        var height = (width / ratio).toInt()
-        val max = MeasureSpec.getSize(h)
-        if (max in 1 until height) { height = max; width = (height * ratio).toInt() }
-        setMeasuredDimension(width, height)
-    }
+    override fun onMeasure(w: Int, h: Int) = cover(w, h, ::setMeasuredDimension)
+}
+
+private fun cover(w: Int, h: Int, set: (Int, Int) -> Unit) {
+    val ratio = 9f / 16f
+    val width = maxOf(View.MeasureSpec.getSize(w), (View.MeasureSpec.getSize(h) * ratio).toInt())
+    set(width, (width / ratio).toInt())
 }
 
 /** Corner taps and recognised pieces, drawn over the preview. */
@@ -27,6 +27,16 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
         set(value) { field = value; invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; strokeWidth = 3f; textAlign = Paint.Align.CENTER }
     private val names = listOf("a1", "h1", "h8", "a8")
+    private var dragged = -1
+
+    override fun onMeasure(w: Int, h: Int) = cover(w, h, ::setMeasuredDimension)
+
+    fun setCorners(points: List<PointF>) {
+        corners.clear()
+        corners.addAll(points)
+        invalidate()
+        onChange()
+    }
 
     /** Picture points to board units (x from the a-file, y from rank 8). */
     fun toBoard(): Matrix? {
@@ -45,6 +55,12 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
         }
         val back = Matrix()
         if (toBoard()?.invert(back) != true) return
+        paint.color = Color.GREEN
+        for (i in 1..7) {
+            val line = floatArrayOf(i.toFloat(), 0f, i.toFloat(), 8f, 0f, i.toFloat(), 8f, i.toFloat())
+            back.mapPoints(line)
+            canvas.drawLines(line, paint)
+        }
         paint.color = Color.YELLOW
         for ((square, piece) in seen) {
             val p = floatArrayOf(square % 8 + 0.5f, 7 - square / 8 + 0.5f)
@@ -54,11 +70,20 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_UP && !locked && corners.size < 4) {
-            corners.add(PointF(event.x, event.y))
-            invalidate()
-            onChange()
+        if (locked) return false
+        when (event.action) {
+            MotionEvent.ACTION_DOWN -> {
+                dragged = corners.indexOfFirst { hypot(it.x - event.x, it.y - event.y) < 80f }
+                if (dragged < 0 && corners.size < 4) {
+                    corners.add(PointF(event.x, event.y))
+                    dragged = corners.size - 1
+                }
+            }
+            MotionEvent.ACTION_MOVE -> if (dragged >= 0) corners[dragged].set(event.x, event.y)
+            MotionEvent.ACTION_UP -> dragged = -1
         }
+        invalidate()
+        if (event.action != MotionEvent.ACTION_MOVE) onChange()
         return true
     }
 }

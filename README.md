@@ -19,9 +19,9 @@ Reads a video of an over-the-board game and saves it as PGN. Kotlin, Android 8.1
 
 ## Live game
 
-1. Set up the stand, open "Live game" and tap the corners a1, h1, h8, a8.
-2. The letters on the board show what the recognition model sees. The line under it
-   says how many squares agree with the starting position.
+1. Set up the stand with the pieces in the starting position and open "Live".
+2. Wait for the green grid. Check that a1 is at White's left; drag corners or press "Turn"
+   if not, then press "Corners OK". If the board is not found, tap a1, h1, h8, a8 yourself.
 3. Press "Start game" and play. The diagram and move list update as you go.
 4. If a move is wrong, press "Fix a move". Don't move the phone during a game.
 
