@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.graphics.Color
+import android.graphics.PointF
 import android.os.Build
 import android.view.Gravity
 import android.view.View
