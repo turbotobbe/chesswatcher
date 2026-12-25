@@ -23,7 +23,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back virtualscene
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -camera-back emulated
           script: sh tools/smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
