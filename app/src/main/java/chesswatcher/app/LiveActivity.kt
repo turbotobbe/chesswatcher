@@ -216,7 +216,7 @@ class LiveActivity : Activity() {
 
     /** While playing, takes a picture from the preview and processes it in the background. */
     private fun look() {
-        if (!playing || busy || !preview.isAvailable) return
+        if (!playing || busy || !preview.isAvailable || overlay.corners.size < 4) return
         val picture = preview.getBitmap(preview.width, preview.height) ?: return
         val corners = overlay.corners.toList()
         val time = SystemClock.elapsedRealtime() - startedAt
