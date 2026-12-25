@@ -10,11 +10,7 @@ android {
         minSdk = 27
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.2"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-            if (System.getenv("EMULATOR") != null) abiFilters += "x86_64"
-        }
+        versionName = "0.3"
     }
     signingConfigs {
         // The same key every build, so a new version installs over the old one.
@@ -29,6 +25,4 @@ android {
 }
 dependencies {
     implementation(project(":core"))
-    implementation("org.opencv:opencv:4.10.0")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 }

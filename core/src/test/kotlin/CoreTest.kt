@@ -72,7 +72,6 @@ fun main() {
 
     val fix = parse("d4")[0]
     check("user correction is applied", film(parse("e4"), 3, fixed = mapOf(0 to fix)).moves.first().move == fix)
-    check("model class names", listOf("white-knight", "b_pawn", "Black Queen", "k", "bishop").map { pieceLetter(it) } == listOf('N', 'p', 'q', 'k', null))
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)
 }

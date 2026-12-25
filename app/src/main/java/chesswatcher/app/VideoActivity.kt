@@ -19,7 +19,7 @@ private const val PICK_VIDEO = 1
 private const val SAVE_PGN = 2
 private const val STEP_MS = 700L
 
-class MainActivity : Activity() {
+class VideoActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var corners: CornerView
     private lateinit var seek: SeekBar
@@ -44,19 +44,17 @@ class MainActivity : Activity() {
             root.addView(this, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, height, weight))
             return this
         }
-        fun button(label: String, action: () -> Unit) =
-            Button(this).apply { text = label; setOnClickListener { action() } }
-
-        button("Live") { startActivity(Intent(this, LiveActivity::class.java)) }.addTo()
-        button("1. Choose video") { pickVideo() }.addTo()
+        actionButton("Back to live", R.drawable.ic_live, "#00897B") { finish() }.addTo()
+        actionButton("1. Choose video", R.drawable.ic_video, "#8E24AA") { pickVideo() }.addTo()
         status = TextView(this).addTo()
         status.text = "Pick a recording of a game."
         corners = CornerView(this) { updateCornerHint() }.addTo(0, 3f)
         seek = SeekBar(this).addTo()
         seek.setOnSeekBarChangeListener(onRelease { showFrame(seek.progress * 1000L) })
-        button("Clear corners") { corners.reset() }.addTo()
-        analyse = button("2. Find the moves") { analyseVideo() }.addTo()
+        actionButton("Clear corners", R.drawable.ic_corners, "#F57C00") { corners.reset() }.addTo()
+        analyse = actionButton("2. Find the moves", R.drawable.ic_play, "#2E7D32") { analyseVideo() }.addTo()
         analyse.isEnabled = false
+        analyse.alpha = 0.4f
         TextView(this).apply { text = "Sensitivity (left: fewer moves, right: more)" }.addTo()
         sensitivity = SeekBar(this).apply { max = 20; progress = 10 }.addTo()
         sensitivity.setOnSeekBarChangeListener(onRelease { if (frames.isNotEmpty()) track() })
@@ -66,8 +64,10 @@ class MainActivity : Activity() {
         black = EditText(this).apply { hint = "Black player" }.addTo()
         result = Spinner(this).addTo()
         result.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("*", "1-0", "0-1", "1/2-1/2"))
-        button("3. Save PGN file") { savePgn() }.addTo()
-        button("Share PGN") { sharePgn() }.addTo()
+        buttonRow(
+            actionButton("3. Save PGN", R.drawable.ic_save, "#1565C0") { savePgn() },
+            actionButton("Share PGN", R.drawable.ic_save, "#455A64") { sharePgn() },
+        ).addTo()
         setContentView(root)
     }
 
@@ -126,6 +126,7 @@ class MainActivity : Activity() {
     private fun updateCornerHint() {
         val next = listOf("a1", "h1", "h8", "a8").getOrNull(corners.corners.size)
         analyse.isEnabled = next == null
+        analyse.alpha = if (next == null) 1f else 0.4f
         status.text = if (next == null) "Corners set. The slider must show the starting position."
         else "Drag the slider to the starting position, then tap the outer corner of $next."
     }

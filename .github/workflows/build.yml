@@ -20,10 +20,6 @@ jobs:
             -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
       - name: Test chess logic
         run: GRADLE_LIB="$(dirname "$(dirname "$(readlink -f "$(which gradle)")")")/lib" sh run-core-tests.sh
-      - name: Get piece recognition model (yamero999, Apache-2.0 on its model card)
-        run: |
-          mkdir -p app/src/main/assets
-          curl -fL -o app/src/main/assets/pieces.onnx https://huggingface.co/yamero999/chess-piece-detection-yolo11n/resolve/main/best_mobile.onnx
       - name: Build app
         run: gradle :app:assembleDebug
       - name: Name the app file

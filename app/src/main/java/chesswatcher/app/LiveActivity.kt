@@ -13,7 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.graphics.Color
-import android.graphics.PointF
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.Surface
@@ -26,10 +26,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.hypot
 
 private const val EVERY_MS = 500L
 private const val SAVE_LIVE = 3
+private val CORNERS = listOf("a1", "h1", "h8", "a8")
 
 class LiveActivity : Activity() {
     private lateinit var preview: PreviewView
@@ -37,25 +37,21 @@ class LiveActivity : Activity() {
     private lateinit var diagram: DiagramView
     private lateinit var status: TextView
     private lateinit var moveText: TextView
-    private lateinit var start: Button
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var camera: CameraDevice? = null
     private var opening = false // a second open would disconnect the first
-    private var model: PieceModel? = null
-    private var modelError: String? = null
     private var busy = false
     private var playing = false
     private var visible = false
     private var startedAt = 0L
-    private var searching = true
-    private var confirmed = false
-    private var lastFound: List<PointF>? = null
-    private lateinit var confirm: Button
-    private lateinit var turn: Button
+    private lateinit var start: Button
+    private lateinit var redo: Button
+    private lateinit var newGame: Button
     private lateinit var fix: Button
-    private lateinit var pgnButton: Button
+    private lateinit var save: Button
+    private lateinit var video: Button
     private lateinit var panel: LinearLayout
 
     // Only touched on the main thread.
@@ -73,23 +69,25 @@ class LiveActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         preview = PreviewView(this)
         overlay = OverlayView(this) { updateHint() }
         diagram = DiagramView(this)
         status = TextView(this)
         moveText = TextView(this).apply { textSize = 18f }
-        fun button(label: String, action: () -> Unit) =
-            Button(this).apply { text = label; setOnClickListener { action() } }
-
-        confirm = button("Corners OK") { confirmCorners() }
-        turn = button("Turn") { turnCorners() }
-        start = button("Start game") { startGame() }
-        fix = button("Fix a move") { pickPly() }
-        pgnButton = button("PGN") { export() }
-        val buttons = LinearLayout(this)
-        for (b in listOf(button("Find again") { restart() }, turn, confirm, start, fix, pgnButton)) {
-            buttons.addView(b, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        start = actionButton("Start game", R.drawable.ic_play, "#2E7D32") { startGame() }
+        redo = actionButton("Corners", R.drawable.ic_corners, "#F57C00") { redoCorners() }
+        newGame = actionButton("New game", R.drawable.ic_new, "#00897B") { askNewGame() }
+        fix = actionButton("Fix move", R.drawable.ic_fix, "#C62828") { pickPly() }
+        save = actionButton("Save PGN", R.drawable.ic_save, "#1565C0") { export() }
+        video = actionButton("Video", R.drawable.ic_video, "#8E24AA") {
+            startActivity(Intent(this, VideoActivity::class.java))
         }
+        val buttons = buttonRow(start, redo, newGame, fix, save, video)
 
         val shade = Color.argb(170, 0, 0, 0)
         status.setTextColor(Color.WHITE)
@@ -116,11 +114,6 @@ class LiveActivity : Activity() {
         root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         setContentView(root)
 
-        try {
-            model = PieceModel(this)
-        } catch (e: Exception) {
-            modelError = e.message
-        }
         updateHint()
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
@@ -149,15 +142,19 @@ class LiveActivity : Activity() {
     }
 
     override fun onDestroy() {
-        val old = model
-        worker.execute { old?.close() }
         worker.shutdown()
         super.onDestroy()
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (!playing || tracker.moves.isEmpty()) return finish()
+        confirm("Close and end this game?") { finish() }
+    }
+
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) openCamera()
-        else status.text = "The live game needs the camera."
+        else status.text = "The live game needs the camera. Allow it in the phone's settings."
     }
 
     @SuppressLint("MissingPermission")
@@ -210,108 +207,47 @@ class LiveActivity : Activity() {
     private fun cameraFailed(device: CameraDevice, reason: String?) {
         device.close()
         if (camera === device) camera = null
-        status.text = "The camera failed to start ($reason). Go back and open Live again."
+        status.text = "The camera failed to start ($reason). Close the app and open it again."
     }
 
-    /** Takes one picture from the preview and processes it in the background. */
+    /** While playing, takes a picture from the preview and processes it in the background. */
     private fun look() {
-        if (busy || !preview.isAvailable) return
-        if (!confirmed && searching) return findCorners()
-        if (!confirmed) return
-        val toBoard = overlay.toBoard() ?: return
+        if (!playing || busy || !preview.isAvailable) return
         val picture = preview.getBitmap(preview.width, preview.height) ?: return
         val corners = overlay.corners.toList()
         val time = SystemClock.elapsedRealtime() - startedAt
+        val game = startedAt
         busy = true
         worker.execute {
             val board = VideoReader.toBoard(picture, corners)
-            var seen: Map<Int, Char>? = null
-            var error: String? = null
-            try {
-                seen = model?.squares(picture, toBoard)
-            } catch (e: Exception) {
-                error = e.message
-            }
             picture.recycle()
             main.post {
                 busy = false
-                if (overlay.corners != corners) return@post
-                if (error != null) modelError = error
-                seen?.let { overlay.seen = it }
-                if (playing) {
-                    frames.add(time to board)
-                    val before = tracker.moves.size
-                    tracker.add(board, time)
-                    if (tracker.moves.size != before) showGame()
-                }
-                showStatus()
+                // Ignore a picture from before "New game" or a corner change.
+                if (!playing || game != startedAt || overlay.corners != corners) return@post
+                frames.add(time to board)
+                val before = tracker.moves.size
+                tracker.add(board, time)
+                if (tracker.moves.size != before) showGame()
             }
         }
-    }
-
-    /** Looks for the board; two pictures in a row must agree before the result is shown. */
-    private fun findCorners() {
-        if (!CornerFinder.ready) {
-            searching = false
-            status.text = "Automatic search is unavailable. Tap a1, h1, h8, a8."
-            return
-        }
-        val picture = preview.getBitmap(preview.width, preview.height) ?: return
-        busy = true
-        worker.execute {
-            val found = try { CornerFinder.find(picture) } catch (e: Exception) { null }
-            picture.recycle()
-            main.post {
-                busy = false
-                // The user may have started tapping corners while we were looking.
-                if (!searching || overlay.corners.isNotEmpty() || found == null) return@post
-                val last = lastFound
-                lastFound = found
-                if (last != null && found.indices.all { hypot(found[it].x - last[it].x, found[it].y - last[it].y) < 20f }) {
-                    searching = false
-                    overlay.setCorners(found)
-                }
-            }
-        }
-    }
-
-    private fun turnCorners() {
-        val c = overlay.corners.toList()
-        if (c.size == 4) overlay.setCorners(c.drop(1) + c.take(1))
-    }
-
-    private fun confirmCorners() {
-        confirmed = true
-        overlay.locked = true
-        updateHint()
-    }
-
-    private fun showStatus() {
-        if (!confirmed) return
-        val position = tracker.position
-        val agree = (0..63).count { (overlay.seen[it] ?: '.') == position.board[it] }
-        val check = when {
-            model == null || modelError != null -> "Piece recognition unavailable: $modelError"
-            else -> "Recognition agrees on $agree of 64 squares."
-        }
-        status.text = if (playing) "${tracker.moves.size} moves. $check" else "$check Press Start game."
     }
 
     private fun updateHint() {
         val count = overlay.corners.size
-        if (count > 0) searching = false
         fun show(view: View, visible: Boolean) { view.visibility = if (visible) View.VISIBLE else View.GONE }
-        show(confirm, !confirmed && count == 4)
-        show(turn, !confirmed && count == 4)
-        show(start, confirmed && !playing)
+        show(start, !playing && count == 4)
+        show(redo, !playing && count > 0)
+        show(newGame, playing)
         show(fix, playing)
-        show(pgnButton, playing)
+        show(save, playing)
         show(panel, playing)
-        if (confirmed) return showStatus()
+        overlay.invalidate()
         status.text = when {
-            count == 4 -> "Check that a1 is at White's left. Drag a corner to adjust, or press Turn."
-            count > 0 -> "Tap the outer corner of ${listOf("a1", "h1", "h8", "a8")[count]}."
-            else -> "Looking for the board. Set up the pieces in the starting position. You can also tap a1 yourself."
+            playing && tracker.moves.isEmpty() -> "Game started. Make your move."
+            playing -> "${tracker.moves.size} moves read."
+            count == 4 -> "Check the letters. Drag a corner to adjust, then press Start game."
+            else -> "Tap the outer corner of ${CORNERS[count]} (${count + 1} of 4)."
         }
     }
 
@@ -320,33 +256,37 @@ class LiveActivity : Activity() {
         tracker = Tracker()
         startedAt = SystemClock.elapsedRealtime()
         playing = true
+        overlay.locked = true
         showGame()
         updateHint()
     }
 
-    /** Set the corners again. A running game is only discarded after a question. */
-    private fun restart() {
+    private fun confirm(question: String, action: () -> Unit) {
+        AlertDialog.Builder(this).setTitle(question)
+            .setPositiveButton("Yes") { _, _ -> action() }.setNegativeButton("No", null).show()
+    }
+
+    private fun redoCorners() {
+        overlay.corners.clear()
+        updateHint()
+    }
+
+    /** Ends the game but keeps the corners, ready for the next one. */
+    private fun askNewGame() {
         val reset = {
             playing = false
-            confirmed = false
-            searching = true
-            lastFound = null
             overlay.locked = false
-            overlay.corners.clear()
-            overlay.seen = emptyMap()
-            overlay.invalidate()
             tracker = Tracker()
             showGame()
             updateHint()
         }
-        if (playing && tracker.moves.isNotEmpty()) {
-            AlertDialog.Builder(this).setTitle("End this game and set the corners again?")
-                .setPositiveButton("Yes") { _, _ -> reset() }.setNegativeButton("No", null).show()
-        } else reset()
+        if (tracker.moves.isEmpty()) reset() else confirm("End this game? Save it first if you want to keep it.", reset)
     }
 
     private fun showGame() {
         diagram.position = tracker.position
+        overlay.position = tracker.position
+        if (playing) updateHint()
         val sans = Pgn.sanList(tracker.moves.map { it.move })
         moveText.text = sans.mapIndexed { i, s ->
             val mark = if (tracker.moves[i].uncertain) "?" else ""

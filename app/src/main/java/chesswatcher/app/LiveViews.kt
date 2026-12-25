@@ -19,54 +19,81 @@ private fun cover(w: Int, h: Int, set: (Int, Int) -> Unit) {
     set(width, (width / ratio).toInt())
 }
 
-/** Corner taps and recognised pieces, drawn over the preview. */
+/** Corners, grid and a letter badge for every piece, drawn over the preview. */
 class OverlayView(context: Context, private val onChange: () -> Unit) : View(context) {
     val corners = ArrayList<PointF>()
-    var locked = false
-    var seen: Map<Int, Char> = emptyMap()
+    var locked = false // true while a game is running
         set(value) { field = value; invalidate() }
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 36f; strokeWidth = 3f; textAlign = Paint.Align.CENTER }
+    var position = Position.start()
+        set(value) { field = value; invalidate() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
     private val names = listOf("a1", "h1", "h8", "a8")
     private var dragged = -1
 
     override fun onMeasure(w: Int, h: Int) = cover(w, h, ::setMeasuredDimension)
 
-    fun setCorners(points: List<PointF>) {
-        corners.clear()
-        corners.addAll(points)
-        invalidate()
-        onChange()
-    }
-
     /** Picture points to board units (x from the a-file, y from rank 8). */
-    fun toBoard(): Matrix? {
+    private fun toBoard(): Matrix? {
         if (corners.size < 4) return null
         val src = corners.flatMap { listOf(it.x, it.y) }.toFloatArray()
         return Matrix().apply { setPolyToPoly(src, 0, floatArrayOf(0f, 8f, 8f, 8f, 8f, 0f, 0f, 0f), 0, 4) }
     }
 
     override fun onDraw(canvas: Canvas) {
-        paint.color = Color.RED
-        corners.forEachIndexed { i, p ->
-            canvas.drawCircle(p.x, p.y, 8f, paint)
-            canvas.drawText(names[i], p.x, p.y - 12, paint)
-            val next = corners.getOrNull(i + 1) ?: if (i == 3) corners[0] else null
-            if (next != null) canvas.drawLine(p.x, p.y, next.x, next.y, paint)
-        }
+        val dp = resources.displayMetrics.density
         val back = Matrix()
-        if (toBoard()?.invert(back) != true) return
-        paint.color = Color.GREEN
-        for (i in 1..7) {
-            val line = floatArrayOf(i.toFloat(), 0f, i.toFloat(), 8f, 0f, i.toFloat(), 8f, i.toFloat())
-            back.mapPoints(line)
-            canvas.drawLines(line, paint)
+        val complete = toBoard()?.invert(back) == true
+        paint.style = Paint.Style.FILL
+        paint.strokeWidth = 1.5f * dp
+        if (complete) {
+            paint.color = Color.argb(150, 0, 230, 118)
+            for (i in 0..8) {
+                val line = floatArrayOf(i.toFloat(), 0f, i.toFloat(), 8f, 0f, i.toFloat(), 8f, i.toFloat())
+                back.mapPoints(line)
+                canvas.drawLines(line, paint)
+            }
+            for (square in 0..63) {
+                val piece = position.board[square]
+                if (piece == '.') continue
+                val x = square % 8 + 0.5f
+                val y = 7 - square / 8 + 0.5f
+                val p = floatArrayOf(x, y, x - 0.5f, y, x + 0.5f, y)
+                back.mapPoints(p)
+                badge(canvas, piece, p[0], p[1], hypot(p[4] - p[2], p[5] - p[3]) * 0.3f)
+            }
         }
-        paint.color = Color.YELLOW
-        for ((square, piece) in seen) {
-            val p = floatArrayOf(square % 8 + 0.5f, 7 - square / 8 + 0.5f)
-            back.mapPoints(p)
-            canvas.drawText(piece.toString(), p[0], p[1] + 12, paint)
+        if (locked) return
+        paint.textSize = 18 * dp
+        corners.forEachIndexed { i, p ->
+            paint.color = Color.RED
+            canvas.drawCircle(p.x, p.y, 7 * dp, paint)
+            label(canvas, names[i], p.x, p.y - 12 * dp)
         }
+    }
+
+    /** White pieces: white disc, black letter. Black pieces: black disc, white letter. */
+    private fun badge(canvas: Canvas, piece: Char, x: Float, y: Float, radius: Float) {
+        val white = piece.isUpperCase()
+        paint.style = Paint.Style.FILL
+        paint.color = if (white) Color.WHITE else Color.BLACK
+        canvas.drawCircle(x, y, radius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.color = if (white) Color.BLACK else Color.WHITE
+        canvas.drawCircle(x, y, radius, paint)
+        paint.style = Paint.Style.FILL
+        paint.textSize = radius * 1.5f
+        canvas.drawText(piece.uppercaseChar().toString(), x, y + radius * 0.53f, paint)
+    }
+
+    /** Red text with a white edge, readable on any background. */
+    private fun label(canvas: Canvas, text: String, x: Float, y: Float) {
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4 * resources.displayMetrics.density
+        paint.color = Color.WHITE
+        canvas.drawText(text, x, y, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.RED
+        canvas.drawText(text, x, y, paint)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
