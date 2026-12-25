@@ -9,9 +9,14 @@ android {
         applicationId = "chesswatcher.app"
         minSdk = 27
         targetSdk = 34
-        versionCode = 1
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
         versionName = "0.2"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+    signingConfigs {
+        // The same key every build, so a new version installs over the old one.
+        val key = rootProject.file("signing.keystore")
+        if (key.exists()) getByName("debug") { storeFile = key }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -11,7 +11,11 @@ jobs:
         with: { gradle-version: "8.11.1" }
       - name: Keep the same signing key between builds, without storing it in the repository
         uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+        with: { path: signing.keystore, key: signing-key-v2 }
+      - name: Create the key the first time
+        run: |
+          test -f signing.keystore || keytool -genkeypair -keystore signing.keystore -storepass android \
+            -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
       - name: Test chess logic
         run: GRADLE_LIB="$(dirname "$(dirname "$(readlink -f "$(which gradle)")")")/lib" sh run-core-tests.sh
       - name: Get piece recognition model (yamero999, Apache-2.0 on its model card)
@@ -20,5 +24,7 @@ jobs:
           curl -fL -o app/src/main/assets/pieces.onnx https://huggingface.co/yamero999/chess-piece-detection-yolo11n/resolve/main/best_mobile.onnx
       - name: Build app
         run: gradle :app:assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: { name: chesswatcher-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+      - name: Name the app file
+        run: cp app/build/outputs/apk/debug/app-debug.apk chesswatcher.apk
+      - uses: actions/upload-artifact@v7
+        with: { path: chesswatcher.apk, archive: false }

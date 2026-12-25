@@ -37,9 +37,9 @@ The game is also saved after each move in the app's files (`live.pgn`).
 
 ## Build
 
-GitHub Actions builds the APK on every push (Actions tab, latest run, `chesswatcher-apk`).
-Unzip the download and open the APK on the phone. Android will ask to allow installing it.
-The signing key is kept in the Actions cache. If the cache expires, uninstall the old app before
-installing a new build (save your PGN files first).
+GitHub Actions builds the app on every push. In the Actions tab, open the latest run and
+download `chesswatcher.apk`.
+The signing key is kept in the Actions cache, which GitHub drops after 7 days without use.
+If that happens, uninstall the old app before installing a new build (save your PGN files first).
 
 `sh run-core-tests.sh` runs the logic tests.
