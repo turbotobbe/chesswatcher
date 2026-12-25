@@ -1,0 +1,105 @@
+package chesswatcher.core
+
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+const val SAMPLES = 8 // samples per square side
+
+/** One video frame reduced to 64 squares of SAMPLES x SAMPLES brightness values, brightness-normalised. */
+class BoardFrame(val values: FloatArray) {
+    init { require(values.size == 64 * SAMPLES * SAMPLES) }
+
+    fun difference(other: BoardFrame): FloatArray = FloatArray(64) { sq ->
+        val n = SAMPLES * SAMPLES
+        var sum = 0f
+        for (i in sq * n until (sq + 1) * n) sum += abs(values[i] - other.values[i])
+        sum / n
+    }
+
+    companion object {
+        fun normalised(raw: FloatArray): BoardFrame {
+            val mean = raw.average().toFloat()
+            var v = 0f
+            for (x in raw) v += (x - mean) * (x - mean)
+            val sd = sqrt(v / raw.size).coerceAtLeast(1f)
+            return BoardFrame(FloatArray(raw.size) { (raw[it] - mean) / sd })
+        }
+    }
+}
+
+data class Detected(val move: Move, val timeMs: Long, val uncertain: Boolean)
+
+/**
+ * Feed frames in time order. A move is read when the picture has been still for a moment
+ * and the changed squares match a legal move (or two quick moves).
+ * [fixed] maps a ply number (0 = White's first move) to a move the user has corrected.
+ */
+class Tracker(
+    private val fixed: Map<Int, Move> = emptyMap(),
+    private val changeThreshold: Float = 0.22f,
+    private val motionThreshold: Float = 0.18f,
+) {
+    var position = Position.start()
+        private set
+    val moves = ArrayList<Detected>()
+
+    private var reference: BoardFrame? = null
+    private var previous: BoardFrame? = null
+
+    fun add(frame: BoardFrame, timeMs: Long) {
+        val last = previous
+        previous = frame
+        val ref = reference
+        if (ref == null) { reference = frame; return }
+        if (last == null || frame.difference(last).any { it > motionThreshold }) return
+
+        val diff = frame.difference(ref)
+        val changed = (0..63).filter { diff[it] > changeThreshold }.toSet()
+        if (changed.isEmpty()) { reference = frame; return } // follow slow light changes
+        if (changed.size < 2 || changed.size > 9) return
+
+        val found = explain(diff, changed) ?: return
+        for ((i, move) in found.first.withIndex()) {
+            val ply = moves.size
+            val chosen = fixed[ply]?.takeIf { it in position.legalMoves() } ?: move
+            val doubt = fixed[ply] == null && (found.second || chosen.promotion != null || i > 0)
+            moves.add(Detected(chosen, timeMs, doubt))
+            position = position.play(chosen)
+        }
+        reference = frame
+    }
+
+    /** Returns the moves and whether another choice scored almost as well. */
+    private fun explain(diff: FloatArray, changed: Set<Int>): Pair<List<Move>, Boolean>? {
+        fun score(squares: Collection<Int>) = squares.sumOf { (diff[it] - changeThreshold).toDouble() }
+        fun fits(squares: Collection<Int>) =
+            squares.count { it in changed } >= squares.size - (if (squares.size > 2) 1 else 0) &&
+                changed.count { it !in squares } <= 1
+
+        val single = position.legalMoves()
+            .filter { it.promotion == null || it.promotion == 'Q' }
+            .map { it to position.changedSquares(it) }
+            .filter { fits(it.second) }
+            .map { listOf(it.first) to score(it.second) }
+            .sortedByDescending { it.second }
+        var candidates = single
+
+        if (candidates.isEmpty() && changed.size >= 3) {
+            val pairs = ArrayList<Pair<List<Move>, Double>>()
+            for (a in position.legalMoves()) {
+                if (a.promotion != null && a.promotion != 'Q') continue
+                val mid = position.play(a)
+                for (b in mid.legalMoves()) {
+                    if (b.promotion != null && b.promotion != 'Q') continue
+                    val end = mid.play(b).board
+                    val squares = (0..63).filter { position.board[it] != end[it] }
+                    if (squares.size >= 3 && fits(squares)) pairs.add(listOf(a, b) to score(squares))
+                }
+            }
+            candidates = pairs.sortedByDescending { it.second }
+        }
+        val best = candidates.firstOrNull() ?: return null
+        val close = candidates.size > 1 && best.second - candidates[1].second < 0.1
+        return best.first to close
+    }
+}

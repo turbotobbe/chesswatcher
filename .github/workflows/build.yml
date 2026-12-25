@@ -1,0 +1,24 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+      - name: Keep the same signing key between builds, without storing it in the repository
+        uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - name: Test chess logic
+        run: GRADLE_LIB="$(dirname "$(dirname "$(readlink -f "$(which gradle)")")")/lib" sh run-core-tests.sh
+      - name: Get piece recognition model (yamero999, Apache-2.0 on its model card)
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL -o app/src/main/assets/pieces.onnx https://huggingface.co/yamero999/chess-piece-detection-yolo11n/resolve/main/best_mobile.onnx
+      - name: Build app
+        run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: chesswatcher-apk, path: app/build/outputs/apk/debug/app-debug.apk }

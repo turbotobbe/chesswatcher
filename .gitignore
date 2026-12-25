@@ -1,0 +1,3 @@
+app/src/main/assets/*.onnx
+build/
+.gradle/
