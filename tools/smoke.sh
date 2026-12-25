@@ -8,7 +8,8 @@ tap() {
 import re,sys
 for n in re.findall(r"<node [^>]*>", open("ui.xml").read()):
     t=re.search(r" text=\"([^\"]*)\"", n).group(1)
-    if re.fullmatch(sys.argv[1], t, re.I):
+    d=re.search(r" content-desc=\"([^\"]*)\"", n).group(1)
+    if re.fullmatch(sys.argv[1], t, re.I) or re.fullmatch(sys.argv[1], d, re.I):
         a=list(map(int,re.findall(r"\d+", re.search(r"bounds=\"([^\"]*)\"", n).group(1))))
         print((a[0]+a[2])//2, (a[1]+a[3])//2); break
 ' "$1")
@@ -19,28 +20,44 @@ for n in re.findall(r"<node [^>]*>", open("ui.xml").read()):
 }
 adb install app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb logcat -c
+adb shell wm size 720x1560
+adb shell wm density 280
 adb shell am start -W -n chesswatcher.app/.LiveActivity
 sleep 8
 tap "While using the app|Only this time|Allow"
 sleep 10
 # corners a1, h1, h8, a8 as fractions of the screen
-set -- $(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | tr x ' ')
-W=$1; H=$2
-for c in "15 25" "15 60" "85 60" "85 25"; do
-  set -- $c; adb shell input tap $((W * $1 / 100)) $((H * $2 / 100)); sleep 1
+for c in "15 20" "15 50" "85 50" "85 20"; do
+  set -- $c; adb shell input tap $((720 * $1 / 100)) $((1560 * $2 / 100)); sleep 1
 done
 tap "Start game"
+sleep 5
+# a longer game, to check the move list, the marks and the buttons
+adb shell am force-stop chesswatcher.app
+M="g1f3,g8f6,f3g1,f6g8"
+adb shell am start -W -n chesswatcher.app/.LiveActivity --es demo "$M,$M,$M,$M,e2e4,e7e5,f1c4,b8c6,d1h5,g8f6,h5f7"
 sleep 10
-adb exec-out screencap -p > screen.png
+adb exec-out screencap -p > live.png
 echo "----- live screen text -----"
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1
-grep -oE ' text="[^"]+"' ui.xml
+grep -oE ' (text|content-desc)="[^"]+"' ui.xml | tr '\n' ' '; echo
+tap "Save or send"
+sleep 4
+adb exec-out screencap -p > video.png
+adb shell input keyevent 4
+sleep 2
+tap "Undo or correct last move"
+sleep 3
+adb shell input keyevent 4
+sleep 2
+tap "Reset"
+sleep 2
+tap "Reset everything"
+sleep 2
 tap "Video"
 sleep 8
-adb exec-out screencap -p > video.png
-mv screen.png live.png; cp video.png screen.png
-for f in live video; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
 adb logcat -d > logcat.txt
+for f in live video; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
 echo "----- crash lines -----"
 grep -E -A40 'FATAL EXCEPTION|Fatal signal' logcat.txt | head -80
 echo "----- foreground -----"

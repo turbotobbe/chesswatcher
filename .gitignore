@@ -2,3 +2,4 @@ app/src/main/assets/*.onnx
 build/
 signing.keystore
 .gradle/
+app/src/main/res/drawable-nodpi/

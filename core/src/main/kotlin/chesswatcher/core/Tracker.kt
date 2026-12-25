@@ -49,9 +49,9 @@ class Tracker(
     fun add(frame: BoardFrame, timeMs: Long) {
         val last = previous
         previous = frame
+        if (last == null || frame.difference(last).any { it > motionThreshold }) return
         val ref = reference
         if (ref == null) { reference = frame; return }
-        if (last == null || frame.difference(last).any { it > motionThreshold }) return
 
         val diff = frame.difference(ref)
         val changed = (0..63).filter { diff[it] > changeThreshold }.toSet()
@@ -67,6 +67,31 @@ class Tracker(
             position = position.play(chosen)
         }
         reference = frame
+    }
+
+    /**
+     * The user says what was really played at [ply]. Later moves are kept while they are still legal.
+     * With null, the move and everything after it is removed, and the next still picture
+     * is taken as the new starting point.
+     */
+    fun correct(ply: Int, move: Move?) {
+        val later = moves.drop(ply + 1)
+        while (moves.size > ply) moves.removeAt(moves.lastIndex)
+        position = Position.start()
+        for (d in moves) position = position.play(d.move)
+        if (move == null) {
+            reference = null
+            previous = null
+            return
+        }
+        val time = later.firstOrNull()?.timeMs ?: 0L
+        moves.add(Detected(move, time, false))
+        position = position.play(move)
+        for (d in later) {
+            if (d.move !in position.legalMoves()) break
+            moves.add(d)
+            position = position.play(d.move)
+        }
     }
 
     /** Returns the moves and whether another choice scored almost as well. */

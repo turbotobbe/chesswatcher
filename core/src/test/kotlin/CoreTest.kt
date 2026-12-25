@@ -72,6 +72,25 @@ fun main() {
 
     val fix = parse("d4")[0]
     check("user correction is applied", film(parse("e4"), 3, fixed = mapOf(0 to fix)).moves.first().move == fix)
+    val t = film(parse("e4 e5 Nf3"), 5)
+    t.correct(2, parse("e4 e5 Nc3")[2])
+    check("correct last move", Pgn.sanList(t.moves.map { it.move }) == listOf("e4", "e5", "Nc3"))
+    t.correct(0, parse("d4")[0])
+    check("correct early move keeps legal later ones", Pgn.sanList(t.moves.map { it.move }) == listOf("d4", "e5", "Nc3"))
+    t.correct(2, null)
+    check("undo", t.moves.size == 2 && t.position.whiteToMove)
+
+    // After undo the camera's current picture is the new reference, so the next move is read.
+    val line = parse("e4 e5 Nf3")
+    val u = film(line.take(2), 9)
+    u.correct(1, null)
+    val r = Random(11)
+    var p = Position.start().play(line[0])
+    repeat(3) { u.add(render(p, r), 100_000L + it) }
+    p = p.play(line[1])
+    repeat(3) { u.add(render(p, r), 101_000L + it) }
+    check("reading continues after undo", u.moves.map { it.move } == line.take(2))
+
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)
 }

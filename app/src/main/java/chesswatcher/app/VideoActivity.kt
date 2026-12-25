@@ -16,7 +16,6 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 private const val PICK_VIDEO = 1
-private const val SAVE_PGN = 2
 private const val STEP_MS = 700L
 
 class VideoActivity : Activity() {
@@ -26,9 +25,7 @@ class VideoActivity : Activity() {
     private lateinit var sensitivity: SeekBar
     private lateinit var analyse: Button
     private lateinit var moveList: ListView
-    private lateinit var white: EditText
-    private lateinit var black: EditText
-    private lateinit var result: Spinner
+    private val export = Export(this)
 
     private var video: Uri? = null
     private var startMs = 0L
@@ -65,14 +62,7 @@ class VideoActivity : Activity() {
         sensitivity.setOnSeekBarChangeListener(onRelease { if (frames.isNotEmpty()) track() })
         moveList = ListView(this).addTo(0, 2f)
         moveList.setOnItemClickListener { _, _, i, _ -> correct(i) }
-        white = EditText(this).apply { hint = "White player" }.addTo()
-        black = EditText(this).apply { hint = "Black player" }.addTo()
-        result = Spinner(this).addTo()
-        result.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, listOf("*", "1-0", "0-1", "1/2-1/2"))
-        buttonRow(
-            actionButton("3. Save PGN", R.drawable.ic_save, "#1565C0") { savePgn() },
-            actionButton("Share PGN", R.drawable.ic_save, "#455A64") { sharePgn() },
-        ).addTo()
+        actionButton("3. Save or send", R.drawable.ic_send, "#1565C0") { sendGame() }.addTo()
         setContentView(root)
     }
 
@@ -89,6 +79,7 @@ class VideoActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        export.onResult(requestCode, resultCode, data)
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) return
         if (requestCode == PICK_VIDEO) {
@@ -99,13 +90,6 @@ class VideoActivity : Activity() {
             corners.reset()
             seek.progress = 0
             showFrame(0)
-        } else if (requestCode == SAVE_PGN) {
-            try {
-                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(pgn().toByteArray()) }
-                toast("Saved")
-            } catch (e: Exception) {
-                toast("Could not save: ${e.message}")
-            }
         }
     }
 
@@ -198,24 +182,10 @@ class VideoActivity : Activity() {
         }.show()
     }
 
-    private fun today() = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date())
-
-    private fun pgn() = Pgn.write(
-        moves.map { it.move }, white.text.toString(), black.text.toString(), today(), result.selectedItem as String,
-    )
-
-    private fun savePgn() {
+    private fun sendGame() {
         if (moves.isEmpty()) return toast("No moves yet")
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/x-chess-pgn")
-            .putExtra(Intent.EXTRA_TITLE, "game-${today()}.pgn")
-        startActivityForResult(intent, SAVE_PGN)
-    }
-
-    private fun sharePgn() {
-        if (moves.isEmpty()) return toast("No moves yet")
-        val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pgn())
-        startActivity(Intent.createChooser(intent, "Share PGN"))
+        val date = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date())
+        export.show("*") { white, black, result -> Pgn.write(moves.map { it.move }, white, black, date, result) }
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()

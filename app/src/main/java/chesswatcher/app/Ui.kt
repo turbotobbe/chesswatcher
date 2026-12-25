@@ -7,6 +7,7 @@ import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
 import android.view.Gravity
 import android.widget.Button
+import android.widget.ImageButton
 import android.widget.LinearLayout
 
 /** A colourful button with an icon above its text. */
@@ -23,6 +24,15 @@ fun Context.actionButton(label: String, icon: Int, color: String, action: () -> 
     minimumWidth = 0
     stateListAnimator = null
     val shape = GradientDrawable().apply { setColor(Color.parseColor(color)); cornerRadius = 14 * dp }
+    background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
+    setOnClickListener { action() }
+}
+
+/** A round button with only an icon; [description] is read by screen readers. */
+fun Context.iconButton(description: String, icon: Int, color: String, action: () -> Unit) = ImageButton(this).apply {
+    contentDescription = description
+    setImageResource(icon)
+    val shape = GradientDrawable().apply { this.shape = GradientDrawable.OVAL; setColor(Color.parseColor(color)) }
     background = RippleDrawable(ColorStateList.valueOf(0x55FFFFFF), shape, null)
     setOnClickListener { action() }
 }

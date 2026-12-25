@@ -28,7 +28,6 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 private const val EVERY_MS = 500L
-private const val SAVE_LIVE = 3
 private val CORNERS = listOf("a1", "h1", "h8", "a8")
 
 class LiveActivity : Activity() {
@@ -36,7 +35,7 @@ class LiveActivity : Activity() {
     private lateinit var overlay: OverlayView
     private lateinit var diagram: DiagramView
     private lateinit var status: TextView
-    private lateinit var moveText: TextView
+    private lateinit var moveList: MoveList
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -47,16 +46,15 @@ class LiveActivity : Activity() {
     private var visible = false
     private var startedAt = 0L
     private lateinit var start: Button
-    private lateinit var redo: Button
-    private lateinit var newGame: Button
-    private lateinit var fix: Button
-    private lateinit var save: Button
-    private lateinit var video: Button
+    private lateinit var redo: ImageButton
+    private lateinit var reset: ImageButton
+    private lateinit var undo: ImageButton
+    private lateinit var send: ImageButton
+    private lateinit var video: ImageButton
     private lateinit var panel: LinearLayout
+    private val export = Export(this)
 
     // Only touched on the main thread.
-    private val frames = ArrayList<Pair<Long, BoardFrame>>()
-    private val fixed = HashMap<Int, Move>()
     private var tracker = Tracker()
 
     private val tick = object : Runnable {
@@ -78,29 +76,34 @@ class LiveActivity : Activity() {
         overlay = OverlayView(this) { updateHint() }
         diagram = DiagramView(this)
         status = TextView(this)
-        moveText = TextView(this).apply { textSize = 18f }
+        moveList = MoveList(this) { correct(it) }
         start = actionButton("Start game", R.drawable.ic_play, "#2E7D32") { startGame() }
-        redo = actionButton("Corners", R.drawable.ic_corners, "#F57C00") { redoCorners() }
-        newGame = actionButton("New game", R.drawable.ic_new, "#00897B") { askNewGame() }
-        fix = actionButton("Fix move", R.drawable.ic_fix, "#C62828") { pickPly() }
-        save = actionButton("Save PGN", R.drawable.ic_save, "#1565C0") { export() }
-        video = actionButton("Video", R.drawable.ic_video, "#8E24AA") {
+        redo = iconButton("Set corners again", R.drawable.ic_corners, "#F57C00") { redoCorners() }
+        reset = iconButton("Reset", R.drawable.ic_reset, "#C62828") { askReset() }
+        undo = iconButton("Undo or correct last move", R.drawable.ic_undo, "#F57C00") { correct(tracker.moves.lastIndex) }
+        send = iconButton("Save or send", R.drawable.ic_send, "#1565C0") { sendGame() }
+        video = iconButton("Video", R.drawable.ic_video, "#8E24AA") {
             startActivity(Intent(this, VideoActivity::class.java))
         }
-        val buttons = buttonRow(start, redo, newGame, fix, save, video)
+        val dp = resources.displayMetrics.density
+        val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt()) }
+        for (b in listOf(video, redo, reset, undo, start, send)) {
+            val width = if (b === start) (170 * dp).toInt() else (60 * dp).toInt()
+            val height = if (b === start) (72 * dp).toInt() else (60 * dp).toInt()
+            buttons.addView(b, LinearLayout.LayoutParams(width, height).apply { setMargins((14 * dp).toInt(), 0, (14 * dp).toInt(), 0) })
+        }
 
         val shade = Color.argb(170, 0, 0, 0)
         status.setTextColor(Color.WHITE)
         status.textSize = 18f
         status.setBackgroundColor(shade)
         status.setPadding(32, 64, 32, 24)
-        moveText.setTextColor(Color.WHITE)
 
         panel = LinearLayout(this).apply { setBackgroundColor(shade) }
-        val half = resources.displayMetrics.widthPixels * 2 / 5
+        val half = resources.displayMetrics.widthPixels / 2
         panel.addView(diagram, LinearLayout.LayoutParams(half, half))
-        val scroll = ScrollView(this).apply { addView(moveText); setPadding(16, 0, 0, 0) }
-        panel.addView(scroll, LinearLayout.LayoutParams(0, half, 1f))
+        moveList.setPadding((8 * dp).toInt(), 0, (4 * dp).toInt(), 0)
+        panel.addView(moveList, LinearLayout.LayoutParams(0, half, 1f))
 
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         controls.addView(panel)
@@ -115,6 +118,7 @@ class LiveActivity : Activity() {
         setContentView(root)
 
         updateHint()
+        demo(intent.getStringExtra("demo"))
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
         }
@@ -225,10 +229,13 @@ class LiveActivity : Activity() {
                 busy = false
                 // Ignore a picture from before "New game" or a corner change.
                 if (!playing || game != startedAt || overlay.corners != corners) return@post
-                frames.add(time to board)
                 val before = tracker.moves.size
                 tracker.add(board, time)
-                if (tracker.moves.size != before) showGame()
+                if (tracker.moves.size == before) return@post
+                showGame()
+                for (ply in before until tracker.moves.size) {
+                    if (tracker.moves[ply].move.promotion != null) askPromotion(ply)
+                }
             }
         }
     }
@@ -237,22 +244,22 @@ class LiveActivity : Activity() {
         val count = overlay.corners.size
         fun show(view: View, visible: Boolean) { view.visibility = if (visible) View.VISIBLE else View.GONE }
         show(start, !playing && count == 4)
+        show(video, !playing)
         show(redo, !playing && count > 0)
-        show(newGame, playing)
-        show(fix, playing)
-        show(save, playing)
+        show(reset, playing)
+        show(undo, playing && tracker.moves.isNotEmpty())
+        show(send, playing && tracker.moves.isNotEmpty())
         show(panel, playing)
         overlay.invalidate()
         status.text = when {
             playing && tracker.moves.isEmpty() -> "Game started. Make your move."
-            playing -> "${tracker.moves.size} moves read."
+            playing -> "${tracker.moves.size} moves read. Tap a move to correct it."
             count == 4 -> "Check the letters. Drag a corner to adjust, then press Start game."
             else -> "Tap the outer corner of ${CORNERS[count]} (${count + 1} of 4)."
         }
     }
 
     private fun startGame() {
-        frames.clear(); fixed.clear()
         tracker = Tracker()
         startedAt = SystemClock.elapsedRealtime()
         playing = true
@@ -271,78 +278,91 @@ class LiveActivity : Activity() {
         updateHint()
     }
 
-    /** Ends the game but keeps the corners, ready for the next one. */
-    private fun askNewGame() {
-        val reset = {
+    private fun askReset() {
+        fun end(keepCorners: Boolean) {
             playing = false
             overlay.locked = false
+            if (!keepCorners) overlay.corners.clear()
             tracker = Tracker()
             showGame()
             updateHint()
         }
-        if (tracker.moves.isEmpty()) reset() else confirm("End this game? Save it first if you want to keep it.", reset)
+        AlertDialog.Builder(this).setTitle("Reset? An unsaved game is lost.")
+            .setItems(arrayOf("New game, same corners", "Reset everything")) { _, i -> end(i == 0) }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun showGame() {
-        diagram.position = tracker.position
-        overlay.position = tracker.position
-        if (playing) updateHint()
         val sans = Pgn.sanList(tracker.moves.map { it.move })
-        moveText.text = sans.mapIndexed { i, s ->
-            val mark = if (tracker.moves[i].uncertain) "?" else ""
-            if (i % 2 == 0) "${i / 2 + 1}. $s$mark" else " $s$mark\n"
-        }.joinToString("")
+        val last = tracker.moves.lastOrNull()
+        diagram.show(tracker.position, last?.move, sans.lastOrNull() ?: "", last?.uncertain == true)
+        overlay.position = tracker.position
+        moveList.show(sans.mapIndexed { i, s -> if (tracker.moves[i].uncertain) "$s ⚠" else s })
+        if (playing) updateHint()
         if (sans.isNotEmpty()) File(getExternalFilesDir(null), "live.pgn").writeText(pgn())
     }
 
-    private fun pickPly() {
-        val sans = Pgn.sanList(tracker.moves.map { it.move })
-        if (sans.isEmpty()) return
-        val rows = sans.mapIndexed { i, s -> "${i / 2 + 1}${if (i % 2 == 0) "." else "..."} $s" }
-        AlertDialog.Builder(this).setTitle("Which move is wrong?")
-            .setItems(rows.toTypedArray()) { _, i -> correct(i) }.show()
-    }
-
-    private fun correct(ply: Int) {
+    private fun positionBefore(ply: Int): Position {
         var position = Position.start()
         for (d in tracker.moves.take(ply)) position = position.play(d.move)
-        val legal = position.legalMoves().sortedBy { position.san(it) }
-        AlertDialog.Builder(this).setTitle("Which move was played?")
-            .setItems(legal.map { position.san(it) }.toTypedArray()) { _, i ->
-                fixed.keys.removeAll { it > ply }
-                fixed[ply] = legal[i]
-                tracker = Tracker(fixed)
-                for ((time, frame) in frames) tracker.add(frame, time)
+        return position
+    }
+
+    /** Pick what was really played; moves that share squares with the one read come first. */
+    private fun correct(ply: Int) {
+        val current = tracker.moves.getOrNull(ply)?.move ?: return
+        val position = positionBefore(ply)
+        val squares = position.changedSquares(current).toSet()
+        val legal = position.legalMoves()
+            .sortedWith(compareBy({ m -> -position.changedSquares(m).count { it in squares } }, { position.san(it) }))
+        val remove = if (ply == tracker.moves.lastIndex) "✖ No move (remove it)" else "✖ Remove this and later moves"
+        val title = "${ply / 2 + 1}${if (ply % 2 == 0) "." else "..."} ${position.san(current)} was read. What was played?"
+        AlertDialog.Builder(this).setTitle(title)
+            .setItems((listOf(remove) + legal.map { position.san(it) }).toTypedArray()) { _, i ->
+                // The game may have been reset while the list was open.
+                if (tracker.moves.getOrNull(ply)?.move != current) return@setItems
+                tracker.correct(ply, if (i == 0) null else legal[i - 1])
                 showGame()
             }.show()
     }
 
-    private fun pgn() = Pgn.write(
-        tracker.moves.map { it.move }, date = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date()),
+    /** The camera cannot tell the promoted pieces apart, so ask. */
+    private fun askPromotion(ply: Int) {
+        val read = tracker.moves[ply].move
+        val choices = listOf("Queen" to 'Q', "Knight" to 'N', "Rook" to 'R', "Bishop" to 'B')
+        AlertDialog.Builder(this).setTitle("Pawn promoted to?").setCancelable(false)
+            .setItems(choices.map { it.first }.toTypedArray()) { _, i ->
+                if (tracker.moves.getOrNull(ply)?.move != read) return@setItems
+                tracker.correct(ply, read.copy(promotion = choices[i].second))
+                showGame()
+            }.show()
+    }
+
+    private fun pgn(white: String = "?", black: String = "?", result: String = "*") = Pgn.write(
+        tracker.moves.map { it.move }, white, black,
+        SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date()), result,
     )
 
-    private fun export() {
-        if (tracker.moves.isEmpty()) return
-        AlertDialog.Builder(this).setItems(arrayOf("Save file", "Share")) { _, i ->
-            if (i == 0) {
-                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/x-chess-pgn").putExtra(Intent.EXTRA_TITLE, "game.pgn")
-                startActivityForResult(intent, SAVE_LIVE)
-            } else {
-                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pgn())
-                startActivity(Intent.createChooser(intent, "Share PGN"))
-            }
-        }.show()
+    private fun sendGame() {
+        val sans = Pgn.sanList(tracker.moves.map { it.move })
+        val mated = sans.lastOrNull()?.endsWith("#") == true
+        val result = if (!mated) "*" else if (tracker.position.whiteToMove) "0-1" else "1-0"
+        export.show(result) { white, black, r -> pgn(white, black, r) }
+    }
+
+    /** For the emulator test: start with moves given as "e2e4 e7e5". */
+    private fun demo(text: String?) {
+        if (text == null) return
+        fun square(s: String) = (s[1] - '1') * 8 + (s[0] - 'a')
+        playing = true
+        startedAt = SystemClock.elapsedRealtime()
+        for ((ply, m) in text.split(",").withIndex()) {
+            tracker.correct(ply, Move(square(m.take(2)), square(m.drop(2))))
+        }
+        showGame()
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        val uri = data?.data ?: return
-        if (requestCode != SAVE_LIVE || resultCode != RESULT_OK) return
-        try {
-            contentResolver.openOutputStream(uri, "wt")!!.use { it.write(pgn().toByteArray()) }
-        } catch (e: Exception) {
-            Toast.makeText(this, "Could not save: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) =
+        export.onResult(requestCode, resultCode, data)
 }

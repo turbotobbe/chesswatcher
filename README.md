@@ -14,9 +14,15 @@ Reads a video of an over-the-board game and saves it as PGN. Kotlin, Android 8.1
 1. Set up the stand with the pieces in the starting position.
 2. Tap the outer corners of a1, h1, h8 and a8. Drag a corner to adjust.
 3. Check that the piece letters sit on the right squares, then press "Start game".
-4. Play. If a move is wrong, press "Fix move". Don't move the phone during a game.
+4. Play. The app asks which piece a pawn was promoted to. Don't move the phone during a game.
 
-The game is also saved after each move in the app's files (`live.pgn`).
+- Undo button (curved arrow): correct or remove the last move.
+- Tap any move in the list to correct it.
+- Send button (paper plane): names and result, then Lichess, a file or share.
+  Games sent to Lichess can be seen by anyone who has the link.
+- Reset button (round arrow): new game, or set the corners again.
+
+Marks on the diagram: × capture, + check, # mate, ⇄ castling, ★ promotion, ⚠ the app is unsure.
 
 ## From a video
 
@@ -38,3 +44,8 @@ The signing key is kept in the Actions cache, which GitHub drops after 7 days wi
 If that happens, uninstall the old app before installing a new build (save your PGN files first).
 
 `sh run-core-tests.sh` runs the logic tests.
+
+## Credits
+
+Diagram pieces by Cburnett, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:PNG_chess_pieces/Standard_transparent).
