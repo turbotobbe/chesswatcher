@@ -25,4 +25,4 @@ jobs:
           script: sh tools/smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: emulator-result, path: "screen.png\nlogcat.txt" }
+        with: { name: emulator-result, path: "*.png\nlogcat.txt" }

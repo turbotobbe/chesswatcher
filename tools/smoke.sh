@@ -38,9 +38,8 @@ grep -oE ' text="[^"]+"' ui.xml
 tap "Video"
 sleep 8
 adb exec-out screencap -p > video.png
-convert screen.png -resize 360x -quality 55 live.jpg
-convert video.png -resize 360x -quality 55 video.jpg
-for f in live video; do echo "IMG $f BEGIN"; base64 -w 200 $f.jpg; echo "IMG $f END"; done
+mv screen.png live.png; cp video.png screen.png
+for f in live video; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
 adb logcat -d > logcat.txt
 echo "----- crash lines -----"
 grep -E -A40 'FATAL EXCEPTION|Fatal signal' logcat.txt | head -80
