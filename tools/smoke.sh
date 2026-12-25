@@ -27,6 +27,11 @@ tap "While using the app|Only this time|Allow"
 sleep 30
 adb exec-out screencap -p > screen.png
 adb logcat -d > logcat.txt
+echo "----- screen text -----"
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1
+grep -oE ' text="[^"]+"' ui.xml
+echo "----- opencv -----"
+grep -iE 'opencv|UnsatisfiedLink' logcat.txt | head -15
 echo "----- crash lines -----"
 grep -E -A40 'FATAL EXCEPTION|Fatal signal' logcat.txt | head -80
 echo "----- foreground -----"
