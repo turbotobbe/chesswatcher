@@ -44,15 +44,20 @@ class VideoActivity : Activity() {
             root.addView(this, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, height, weight))
             return this
         }
-        actionButton("Back to live", R.drawable.ic_live, "#00897B") { finish() }.addTo()
-        actionButton("1. Choose video", R.drawable.ic_video, "#8E24AA") { pickVideo() }.addTo()
+        buttonRow(
+            actionButton("Back to live", R.drawable.ic_live, "#00897B") { finish() },
+            actionButton("1. Choose video", R.drawable.ic_video, "#8E24AA") { pickVideo() },
+        ).addTo()
         status = TextView(this).addTo()
         status.text = "Pick a recording of a game."
         corners = CornerView(this) { updateCornerHint() }.addTo(0, 3f)
         seek = SeekBar(this).addTo()
         seek.setOnSeekBarChangeListener(onRelease { showFrame(seek.progress * 1000L) })
-        actionButton("Clear corners", R.drawable.ic_corners, "#F57C00") { corners.reset() }.addTo()
-        analyse = actionButton("2. Find the moves", R.drawable.ic_play, "#2E7D32") { analyseVideo() }.addTo()
+        analyse = actionButton("2. Find the moves", R.drawable.ic_play, "#2E7D32") { analyseVideo() }
+        buttonRow(
+            actionButton("Clear corners", R.drawable.ic_corners, "#F57C00") { corners.reset() },
+            analyse,
+        ).addTo()
         analyse.isEnabled = false
         analyse.alpha = 0.4f
         TextView(this).apply { text = "Sensitivity (left: fewer moves, right: more)" }.addTo()
