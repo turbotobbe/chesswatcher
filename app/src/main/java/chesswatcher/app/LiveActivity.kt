@@ -64,6 +64,7 @@ class LiveActivity : Activity() {
     private lateinit var send: ImageButton
     private lateinit var video: ImageButton
     private lateinit var panel: LinearLayout
+    private lateinit var root: FrameLayout
     private val export = Export(this)
 
     // Only touched on the main thread.
@@ -93,6 +94,7 @@ class LiveActivity : Activity() {
         overlay.onFourth = { snapGrid() }
         diagram = DiagramView(this)
         status = TextView(this)
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         moveList = MoveList(this) { correct(it) }
         start = actionButton("Start game", R.drawable.ic_play, "#2E7D32") { startGame() }
         redo = iconButton("Set corners again", R.drawable.ic_corners, "#F57C00") { redoCorners() }
@@ -130,7 +132,7 @@ class LiveActivity : Activity() {
         val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val shade = Color.argb(170, 0, 0, 0)
         val all = listOf(video, redo, snap, reset, undo, start, send)
-        for (v in all + listOf(turnScreen, preview, overlay, status, diagram, moveList)) (v.parent as? ViewGroup)?.removeView(v)
+        for (v in all + listOf(turnScreen, status, diagram, moveList)) (v.parent as? ViewGroup)?.removeView(v)
 
         val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, px(8), 0, px(8)) }
         for (b in all) {
@@ -143,9 +145,13 @@ class LiveActivity : Activity() {
         panel = LinearLayout(this).apply { setBackgroundColor(shade) }
         moveList.setPadding(px(8), 0, px(4), 0)
         val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        // The preview and overlay stay in place: moving the preview would cut off the camera.
+        if (root.childCount == 0) {
+            root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            setContentView(root)
+        }
+        root.removeViews(2, root.childCount - 2)
         status.setPadding(px(12), px(if (wide) 8 else 24), px(12), px(8))
 
         if (wide) {
@@ -175,7 +181,6 @@ class LiveActivity : Activity() {
         root.addView(turnScreen, FrameLayout.LayoutParams(px(48), px(48), Gravity.TOP or Gravity.RIGHT).apply {
             setMargins(0, px(if (wide) 8 else 20), px(10), 0)
         })
-        setContentView(root)
         appliedRotation = -1
     }
 
