@@ -28,6 +28,9 @@ class BoardFrame(val values: FloatArray) {
 }
 
 private const val STILL_MS = 400L
+private const val GOOD_ENOUGH = 0.2
+private const val MOST_UNEXPLAINED = 1.2
+private const val SUSPICIOUS = 0.2
 
 data class Detected(val move: Move, val timeMs: Long, val uncertain: Boolean)
 
@@ -40,6 +43,7 @@ class Tracker(
     private val fixed: Map<Int, Move> = emptyMap(),
     private val changeThreshold: Float = 0.22f,
     private val motionThreshold: Float = 0.18f,
+    private val camera: Camera? = null, // without it, pieces are taken not to lean
 ) {
     var position = Position.start()
         private set
@@ -70,9 +74,10 @@ class Tracker(
         // A square that is still moving may be flicker, but not if a change is on it too.
         if (moving.any { diff[it] > changeThreshold } && changed.size < 2) return
         if (changed.isEmpty()) { if (moving.isEmpty()) reference = frame; return } // follow slow light changes
-        if (changed.size < 2 || changed.size > 9) return
+        if (changed.size < 2 || changed.size > 20) return
 
-        val found = explain(diff, changed) ?: return
+        for (square in moving) diff[square] = 0f // flicker elsewhere is no evidence
+        val found = explain(diff) ?: return
         for ((i, move) in found.first.withIndex()) {
             val ply = moves.size
             val chosen = fixed[ply]?.takeIf { it in position.legalMoves() } ?: move
@@ -108,37 +113,85 @@ class Tracker(
         }
     }
 
+    /** A move, or two, with how well it explains the picture. */
+    private class Choice(val moves: List<Move>, val score: Double, val unexplained: Double)
+
+    /** How tall each piece is, in squares. */
+    private fun tall(piece: Char) = when (piece.uppercaseChar()) {
+        'P' -> 0.9
+        'R' -> 1.0
+        'N' -> 1.1
+        'B' -> 1.3
+        'Q' -> 1.6
+        'K' -> 1.8
+        else -> 0.0
+    }
+
+    private val footprints = HashMap<Int, Set<Int>>()
+
+    private fun covers(square: Int, piece: Char): Set<Int> {
+        if (piece == '.') return emptySet()
+        val camera = camera ?: return setOf(square)
+        return footprints.getOrPut(square * 128 + piece.code) { camera.covers(square, tall(piece)) }
+    }
+
+    /**
+     * Scores the change from [before] to [after] against the picture. The squares that really
+     * change count most, squares a piece leans over may change, and any other change counts against.
+     * Null if one of the squares shows no sign of having changed.
+     */
+    private fun rate(diff: FloatArray, before: CharArray, after: CharArray, moves: List<Move>): Choice? {
+        val core = (0..63).filter { before[it] != after[it] }
+        val lean = HashSet<Int>()
+        var score = 0.0
+        var silent = 0
+        for (square in core) {
+            val seenOn = covers(square, before[square]) + covers(square, after[square])
+            lean.addAll(seenOn)
+            val evidence = diff[square] - changeThreshold
+            score += 2 * evidence.coerceIn(-0.2f, 0.4f)
+            // Neither the square nor anything its piece leans over changed.
+            if (seenOn.none { diff[it] > changeThreshold } && evidence <= 0) silent++
+        }
+        if (silent > (if (core.size > 2) 1 else 0)) return null
+        var outside = 0.0
+        for (square in 0..63) {
+            if (square in core) continue
+            val extra = (diff[square] - changeThreshold).coerceAtLeast(0f)
+            if (square in lean) score += 0.5 * extra.coerceAtMost(0.4f) else outside += extra
+        }
+        if (outside > MOST_UNEXPLAINED) return null
+        // Squares compared per changed square, so that castling does not win just by being bigger.
+        return Choice(moves, (score - outside) * 2 / maxOf(2, core.size), outside)
+    }
+
     /** Returns the moves and whether another choice scored almost as well. */
-    private fun explain(diff: FloatArray, changed: Set<Int>): Pair<List<Move>, Boolean>? {
-        fun score(squares: Collection<Int>) = squares.sumOf { (diff[it] - changeThreshold).toDouble() }
-        fun fits(squares: Collection<Int>) =
-            squares.count { it in changed } >= squares.size - (if (squares.size > 2) 1 else 0) &&
-                changed.count { it !in squares } <= 1
+    private fun explain(diff: FloatArray): Pair<List<Move>, Boolean>? {
+        fun usual(m: Move) = m.promotion == null || m.promotion == 'Q'
+        var choices = position.legalMoves().filter(::usual).mapNotNull { m ->
+            rate(diff, position.board, position.play(m).board, listOf(m))
+        }.sortedByDescending { it.score }
 
-        val single = position.legalMoves()
-            .filter { it.promotion == null || it.promotion == 'Q' }
-            .map { it to position.changedSquares(it) }
-            .filter { fits(it.second) }
-            .map { listOf(it.first) to score(it.second) }
-            .sortedByDescending { it.second }
-        var candidates = single
-
-        if (candidates.isEmpty() && changed.size >= 3) {
-            val pairs = ArrayList<Pair<List<Move>, Double>>()
-            for (a in position.legalMoves()) {
-                if (a.promotion != null && a.promotion != 'Q') continue
-                val mid = position.play(a)
-                for (b in mid.legalMoves()) {
-                    if (b.promotion != null && b.promotion != 'Q') continue
-                    val end = mid.play(b).board
-                    val squares = (0..63).filter { position.board[it] != end[it] }
-                    if (squares.size >= 3 && fits(squares)) pairs.add(listOf(a, b) to score(squares))
+        // No single move explains it all: maybe two were played before we could look.
+        val single = choices.firstOrNull()
+        if (single == null || single.score < GOOD_ENOUGH || single.unexplained > SUSPICIOUS) {
+            val pairs = ArrayList<Choice>()
+            for (a in position.legalMoves().filter(::usual)) {
+                val middle = position.play(a)
+                for (b in middle.legalMoves().filter(::usual)) {
+                    val end = middle.play(b).board
+                    if ((0..63).count { position.board[it] != end[it] } < 3) continue
+                    rate(diff, position.board, end, listOf(a, b))?.let { pairs.add(it) }
                 }
             }
-            candidates = pairs.sortedByDescending { it.second }
+            val best = pairs.maxByOrNull { it.score }
+            // Two moves can explain almost anything, so they have to do clearly better.
+            if (best != null && best.score > maxOf(GOOD_ENOUGH, (choices.firstOrNull()?.score ?: 0.0) + 0.15)) {
+                choices = pairs.sortedByDescending { it.score }
+            }
         }
-        val best = candidates.firstOrNull() ?: return null
-        val close = candidates.size > 1 && best.second - candidates[1].second < 0.1
-        return best.first to close
+        val best = choices.firstOrNull() ?: return null
+        if (best.score < GOOD_ENOUGH) return null
+        return best.moves to (choices.size > 1 && best.score - choices[1].score < 0.1)
     }
 }

@@ -34,6 +34,7 @@ class VideoActivity : Activity() {
     private var video: Uri? = null
     private var startMs = 0L
     private var frames = listOf<Pair<Long, BoardFrame>>()
+    private var camera: Camera? = null
     private var moves = listOf<Detected>()
     private val fixed = HashMap<Int, Move>()
     @Volatile private var job = 0
@@ -174,6 +175,10 @@ class VideoActivity : Activity() {
     private fun analyseVideo() {
         val uri = video ?: return
         val points = corners.corners.toList()
+        camera = corners.bitmap?.let { picture ->
+            val values = DoubleArray(8) { (if (it % 2 == 0) points[it / 2].x else points[it / 2].y).toDouble() }
+            Camera.from(values, picture.width, picture.height)
+        }
         val from = startMs
         val id = ++job
         analyse.isEnabled = false
@@ -208,7 +213,7 @@ class VideoActivity : Activity() {
 
     /** Runs move detection on the frames already read, so changes apply in seconds. */
     private fun track() {
-        val tracker = Tracker(fixed, changeThreshold = 0.32f - sensitivity.progress * 0.01f)
+        val tracker = Tracker(fixed, changeThreshold = 0.32f - sensitivity.progress * 0.01f, camera = camera)
         for ((time, frame) in frames) tracker.add(frame, time)
         moves = tracker.moves.toList()
         val sans = Pgn.sanList(moves.map { it.move })

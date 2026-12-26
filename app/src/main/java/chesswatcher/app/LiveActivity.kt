@@ -418,10 +418,12 @@ class LiveActivity : Activity() {
     }
 
     private fun startGame() {
-        tracker = Tracker()
+        // Where the camera is tells how the pieces lean in the picture.
+        val points = DoubleArray(8) { (if (it % 2 == 0) overlay.corners[it / 2].x else overlay.corners[it / 2].y).toDouble() }
+        tracker = Tracker(camera = Camera.from(points, overlay.width, overlay.height))
         startedAt = SystemClock.elapsedRealtime()
         playing = true
-        val header = "version 0.6, corners " + overlay.corners.joinToString(" ") { "${it.x.toInt()},${it.y.toInt()}" } +
+        val header = "version 0.7, corners " + overlay.corners.joinToString(" ") { "${it.x.toInt()},${it.y.toInt()}" } +
             " in ${overlay.width}x${overlay.height}"
         worker.execute { recorder.start(header) }
         overlay.locked = true

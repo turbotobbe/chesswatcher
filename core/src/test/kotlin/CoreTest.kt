@@ -155,6 +155,25 @@ fun main() {
     }
     check("fast looking with a flickering square: ${Pgn.sanList(fast.moves.map { it.move })}", fast.moves.map { it.move } == opera.take(12))
 
+    // A camera 12 squares up and tilted: recover where it is from the four corners it would see.
+    val eye = doubleArrayOf(12.0, 4.0, 10.0)
+    fun unit(a: DoubleArray) = kotlin.math.sqrt(a.sumOf { it * it }).let { n -> DoubleArray(3) { a[it] / n } }
+    fun cross(a: DoubleArray, b: DoubleArray) =
+        doubleArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    val ahead = unit(doubleArrayOf(4.0 - eye[0], 4.0 - eye[1], -eye[2]))
+    val right = unit(cross(ahead, doubleArrayOf(0.0, 0.0, 1.0)))
+    val down = cross(ahead, right)
+    val seen = listOf(0.0 to 0.0, 8.0 to 0.0, 8.0 to 8.0, 0.0 to 8.0).flatMap { (u, v) ->
+        val d = doubleArrayOf(u - eye[0], v - eye[1], -eye[2])
+        fun dot(a: DoubleArray) = (0..2).sumOf { a[it] * d[it] }
+        listOf(1000 + 1600 * dot(right) / dot(ahead), 600 + 1600 * dot(down) / dot(ahead))
+    }.toDoubleArray()
+    val camera = Camera.from(seen, 2000, 1200)
+    check("camera position %.1f %.1f %.1f".format(camera.u, camera.v, camera.height),
+        maxOf(kotlin.math.abs(camera.u - 12), kotlin.math.abs(camera.v - 4), kotlin.math.abs(camera.height - 10)) < 0.1)
+    // Seen from the h side, a king on e4 (square 28) covers d4 as well, and a pawn hardly anything more.
+    check("tall pieces lean away from the camera", 27 in camera.covers(28, 1.8) && 29 !in camera.covers(28, 1.8))
+
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)
 }
