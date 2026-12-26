@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Matrix
 import android.view.ViewGroup
 import android.content.pm.PackageManager
@@ -51,6 +53,7 @@ class LiveActivity : Activity() {
     private var snapping = false
     private var snapMessage = ""
     private var appliedRotation = -1
+    private var appliedSize = 0 to 0
     private var playing = false
     private var visible = false
     private var startedAt = 0L
@@ -197,10 +200,12 @@ class LiveActivity : Activity() {
     private fun turnPreview() {
         @Suppress("DEPRECATION")
         val rotation = windowManager.defaultDisplay.rotation
-        if (rotation == appliedRotation || preview.width == 0) return
+        val size = preview.width to preview.height
+        if ((rotation == appliedRotation && size == appliedSize) || preview.width == 0) return
         // Turned the other way round without a new layout: the corners no longer fit.
-        if (appliedRotation >= 0 && !playing) { overlay.corners.clear(); updateHint() }
+        if (appliedRotation >= 0 && rotation != appliedRotation && !playing) { overlay.corners.clear(); updateHint() }
         appliedRotation = rotation
+        appliedSize = size
         val w = preview.width.toFloat()
         val h = preview.height.toFloat()
         val turn = Matrix()
@@ -214,7 +219,16 @@ class LiveActivity : Activity() {
     }
 
     /** What the preview shows on screen, without the overlay. */
-    private fun cameraPicture(): Bitmap? = preview.getBitmap(preview.width, preview.height)
+    private fun cameraPicture(): Bitmap? {
+        val raw = preview.getBitmap(preview.width, preview.height) ?: return null
+        // getBitmap leaves out the turn set on the view, so apply the same one here.
+        val turn = preview.getTransform(null)
+        if (turn.isIdentity) return raw
+        val turned = Bitmap.createBitmap(raw.width, raw.height, Bitmap.Config.ARGB_8888)
+        Canvas(turned).drawBitmap(raw, turn, Paint(Paint.FILTER_BITMAP_FLAG))
+        raw.recycle()
+        return turned
+    }
 
     override fun onResume() {
         super.onResume()
