@@ -5,8 +5,11 @@ import kotlin.math.sqrt
 
 const val SAMPLES = 8 // samples per square side
 
-/** One video frame reduced to 64 squares of SAMPLES x SAMPLES brightness values, brightness-normalised. */
-class BoardFrame(val values: FloatArray) {
+/**
+ * One video frame reduced to 64 squares of SAMPLES x SAMPLES brightness values, brightness-normalised.
+ * [mean] and [spread] are what was taken out, so that real brightness can be got back.
+ */
+class BoardFrame(val values: FloatArray, private val mean: Float = 0f, private val spread: Float = 1f) {
     init { require(values.size == 64 * SAMPLES * SAMPLES) }
 
     fun difference(other: BoardFrame): FloatArray = FloatArray(64) { sq ->
@@ -16,18 +19,45 @@ class BoardFrame(val values: FloatArray) {
         sum / n
     }
 
+    /**
+     * Like [difference], but a square that only got evenly darker or lighter, as under the shadow
+     * of an arm, counts as hardly changed.
+     */
+    fun changeSince(other: BoardFrame): FloatArray {
+        val plain = difference(other)
+        val n = SAMPLES * SAMPLES
+        return FloatArray(64) { sq ->
+            var now = 0f
+            var before = 0f
+            for (i in sq * n until (sq + 1) * n) {
+                now += values[i] * spread + mean
+                before += other.values[i] * other.spread + other.mean
+            }
+            val gain = now / before.coerceAtLeast(1f)
+            if (gain < DARKEST_SHADOW || gain > 1 / DARKEST_SHADOW) return@FloatArray plain[sq]
+            var sum = 0f
+            for (i in sq * n until (sq + 1) * n) {
+                sum += abs(values[i] * spread + mean - gain * (other.values[i] * other.spread + other.mean))
+            }
+            minOf(plain[sq], sum / n / spread)
+        }
+    }
+
     companion object {
         fun normalised(raw: FloatArray): BoardFrame {
             val mean = raw.average().toFloat()
             var v = 0f
             for (x in raw) v += (x - mean) * (x - mean)
             val sd = sqrt(v / raw.size).coerceAtLeast(1f)
-            return BoardFrame(FloatArray(raw.size) { (raw[it] - mean) / sd })
+            return BoardFrame(FloatArray(raw.size) { (raw[it] - mean) / sd }, mean, sd)
         }
     }
 }
 
 private const val STILL_MS = 400L
+private const val HOLD_MS = 600L
+private const val HOLD_TWO_MS = 1300L // two moves at once explain almost anything, so be surer
+private const val DARKEST_SHADOW = 0.7f
 private const val GOOD_ENOUGH = 0.2
 private const val MOST_UNEXPLAINED = 1.2
 private const val SUSPICIOUS = 0.2
@@ -50,6 +80,7 @@ class Tracker(
     val moves = ArrayList<Detected>()
 
     private var reference: BoardFrame? = null
+    private var pending: Pair<List<Move>, Long>? = null
     private val recent = ArrayDeque<Pair<Long, BoardFrame>>() // the last moments, to judge stillness
 
     fun add(frame: BoardFrame, timeMs: Long) {
@@ -65,11 +96,11 @@ class Tracker(
         for (earlier in listOf(older, newest)) {
             frame.difference(earlier).forEachIndexed { square, d -> if (d > motionThreshold) moving.add(square) }
         }
-        if (moving.size > 2) return
+        if (moving.size > 2) { pending = null; return }
         val ref = reference
         if (ref == null) { reference = frame; return }
 
-        val diff = frame.difference(ref)
+        val diff = frame.changeSince(ref)
         val changed = (0..63).filter { diff[it] > changeThreshold && it !in moving }.toSet()
         // A square that is still moving may be flicker, but not if a change is on it too.
         if (moving.any { diff[it] > changeThreshold } && changed.size < 2) return
@@ -77,7 +108,14 @@ class Tracker(
         if (changed.size < 2 || changed.size > 20) return
 
         for (square in moving) diff[square] = 0f // flicker elsewhere is no evidence
-        val found = explain(diff) ?: return
+        val found = explain(diff)
+        if (found == null) { pending = null; return }
+        // A shadow or a hand on its way can look like a move for a moment, so wait and see.
+        val waiting = pending
+        if (waiting == null || waiting.first != found.first) { pending = found.first to timeMs; return }
+        val needed = if (found.first.size > 1) HOLD_TWO_MS else HOLD_MS
+        if (timeMs - waiting.second < needed) return
+        pending = null
         for ((i, move) in found.first.withIndex()) {
             val ply = moves.size
             val chosen = fixed[ply]?.takeIf { it in position.legalMoves() } ?: move
@@ -101,6 +139,7 @@ class Tracker(
         if (move == null) {
             reference = null
             recent.clear()
+            pending = null
             return
         }
         val time = later.firstOrNull()?.timeMs ?: 0L

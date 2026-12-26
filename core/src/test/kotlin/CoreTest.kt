@@ -7,7 +7,7 @@ var failures = 0
 fun check(name: String, ok: Boolean) { println((if (ok) "PASS " else "FAIL ") + name); if (!ok) failures++ }
 
 /** Fake camera: flat square colour plus a disc for a piece, with noise and light changes. */
-fun render(p: Position, r: Random, hand: Boolean = false): BoardFrame {
+fun render(p: Position, r: Random, hand: Boolean = false, shadow: Boolean = false): BoardFrame {
     val light = 0.8f + r.nextFloat() * 0.4f
     val raw = FloatArray(64 * SAMPLES * SAMPLES) { i ->
         val sq = i / (SAMPLES * SAMPLES)
@@ -18,7 +18,8 @@ fun render(p: Position, r: Random, hand: Boolean = false): BoardFrame {
         val radius = if (c.uppercaseChar() == 'P') 5f else 11f
         if (c != '.' && x * x + y * y < radius) v = if (c.isUpperCase()) 235f else 25f
         if (hand && sq % 8 in 2..5 && sq / 8 < 5) v = 130f + r.nextInt(60)
-        v * light + r.nextGaussian().toFloat() * 4f
+        val shade = if (shadow && sq % 8 < 3) 0.75f else 1f // over the a, b and c files
+        v * light * shade + r.nextGaussian().toFloat() * 4f
     }
     return BoardFrame.normalised(raw)
 }
@@ -37,11 +38,11 @@ fun film(game: List<Move>, seed: Long, skipEvery: Int = 0, fixed: Map<Int, Move>
     var p = Position.start()
     var time = 0L
     fun show(hand: Boolean = false) { t.add(render(p, r, hand), time); time += 700 }
-    repeat(3) { show() }
+    repeat(5) { show() }
     game.forEachIndexed { i, m ->
         show(hand = true)
         p = p.play(m)
-        if (skipEvery == 0 || i % skipEvery != 0 || i == game.lastIndex) repeat(3) { show() }
+        if (skipEvery == 0 || i % skipEvery != 0 || i == game.lastIndex) repeat(5) { show() }
     }
     return t
 }
@@ -120,9 +121,9 @@ fun main() {
     u.correct(1, null)
     val r = Random(11)
     var p = Position.start().play(line[0])
-    repeat(3) { u.add(render(p, r), 100_000L + 700 * it) }
+    repeat(5) { u.add(render(p, r), 100_000L + 700 * it) }
     p = p.play(line[1])
-    repeat(3) { u.add(render(p, r), 110_000L + 700 * it) }
+    repeat(5) { u.add(render(p, r), 110_000L + 700 * it) }
     check("reading continues after undo", u.moves.map { it.move } == line.take(2))
 
     // Grid snapping on a drawn board seen at an angle, with pieces and noise.
@@ -173,6 +174,11 @@ fun main() {
         maxOf(kotlin.math.abs(camera.u - 12), kotlin.math.abs(camera.v - 4), kotlin.math.abs(camera.height - 10)) < 0.1)
     // Seen from the h side, a king on e4 (square 28) covers d4 as well, and a pawn hardly anything more.
     check("tall pieces lean away from the camera", 27 in camera.covers(28, 1.8) && 29 !in camera.covers(28, 1.8))
+
+    val shaded = Tracker()
+    val noise4 = Random(31)
+    for (i in 0 until 40) shaded.add(render(Position.start(), noise4, shadow = i in 8..30), i * 240L)
+    check("a shadow is not a move: ${Pgn.sanList(shaded.moves.map { it.move })}", shaded.moves.isEmpty())
 
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)
