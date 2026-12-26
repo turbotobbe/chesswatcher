@@ -120,9 +120,9 @@ fun main() {
     u.correct(1, null)
     val r = Random(11)
     var p = Position.start().play(line[0])
-    repeat(3) { u.add(render(p, r), 100_000L + it) }
+    repeat(3) { u.add(render(p, r), 100_000L + 700 * it) }
     p = p.play(line[1])
-    repeat(3) { u.add(render(p, r), 101_000L + it) }
+    repeat(3) { u.add(render(p, r), 110_000L + 700 * it) }
     check("reading continues after undo", u.moves.map { it.move } == line.take(2))
 
     // Grid snapping on a drawn board seen at an angle, with pieces and noise.
@@ -137,6 +137,23 @@ fun main() {
     }
     check("grid snaps to the board (worst ${"%.1f".format(worst)} px)", worst < 6)
     check("no board, low score", GridSnap.snap(Gray(800, 800, FloatArray(640000) { 100f }), truth).score < GridSnap.GOOD_SCORE)
+
+    // Looking five times a second, with a hand passing and one square that keeps flickering.
+    fun flicker(f: BoardFrame, on: Boolean) =
+        if (!on) f else BoardFrame(f.values.copyOf().also { for (i in 0 until 64) it[39 * 64 + i] += 1.5f })
+    val fast = Tracker()
+    val noise2 = Random(21)
+    var pos = Position.start()
+    var clock = 0L
+    var n = 0
+    fun look(hand: Boolean = false) { fast.add(flicker(render(pos, noise2, hand), n++ % 2 == 0), clock); clock += 200 }
+    repeat(6) { look() }
+    for (m in opera.take(12)) {
+        repeat(3) { look(hand = true) }
+        pos = pos.play(m)
+        repeat(6) { look() }
+    }
+    check("fast looking with a flickering square: ${Pgn.sanList(fast.moves.map { it.move })}", fast.moves.map { it.move } == opera.take(12))
 
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)

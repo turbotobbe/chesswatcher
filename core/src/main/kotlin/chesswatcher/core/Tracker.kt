@@ -27,6 +27,8 @@ class BoardFrame(val values: FloatArray) {
     }
 }
 
+private const val STILL_MS = 400L
+
 data class Detected(val move: Move, val timeMs: Long, val uncertain: Boolean)
 
 /**
@@ -44,18 +46,30 @@ class Tracker(
     val moves = ArrayList<Detected>()
 
     private var reference: BoardFrame? = null
-    private var previous: BoardFrame? = null
+    private val recent = ArrayDeque<Pair<Long, BoardFrame>>() // the last moments, to judge stillness
 
     fun add(frame: BoardFrame, timeMs: Long) {
-        val last = previous
-        previous = frame
-        if (last == null || frame.difference(last).any { it > motionThreshold }) return
+        // Compare with the frame just before and with one from at least STILL_MS ago,
+        // so a slowly moving hand does not count as still however often we look.
+        while (recent.size > 1 && recent[1].first <= timeMs - STILL_MS) recent.removeFirst()
+        val older = recent.firstOrNull()?.second
+        val newest = recent.lastOrNull()?.second
+        recent.addLast(timeMs to frame)
+        if (older == null || newest == null) return
+
+        val moving = HashSet<Int>()
+        for (earlier in listOf(older, newest)) {
+            frame.difference(earlier).forEachIndexed { square, d -> if (d > motionThreshold) moving.add(square) }
+        }
+        if (moving.size > 2) return
         val ref = reference
         if (ref == null) { reference = frame; return }
 
         val diff = frame.difference(ref)
-        val changed = (0..63).filter { diff[it] > changeThreshold }.toSet()
-        if (changed.isEmpty()) { reference = frame; return } // follow slow light changes
+        val changed = (0..63).filter { diff[it] > changeThreshold && it !in moving }.toSet()
+        // A square that is still moving may be flicker, but not if a change is on it too.
+        if (moving.any { diff[it] > changeThreshold } && changed.size < 2) return
+        if (changed.isEmpty()) { if (moving.isEmpty()) reference = frame; return } // follow slow light changes
         if (changed.size < 2 || changed.size > 9) return
 
         val found = explain(diff, changed) ?: return
@@ -81,7 +95,7 @@ class Tracker(
         for (d in moves) position = position.play(d.move)
         if (move == null) {
             reference = null
-            previous = null
+            recent.clear()
             return
         }
         val time = later.firstOrNull()?.timeMs ?: 0L

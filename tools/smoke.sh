@@ -78,6 +78,14 @@ sleep 5
 tap "Start game"
 sleep 6
 adb exec-out screencap -p > video.png
+echo "----- recording -----"
+adb shell ls -l /sdcard/Android/data/chesswatcher.app/files/recording
+adb shell cat /sdcard/Android/data/chesswatcher.app/files/recording/moves.txt
+tap "Save game recording"
+sleep 5
+adb shell dumpsys activity activities | grep -E 'ResumedActivity'
+adb shell input keyevent 4
+sleep 3
 adb logcat -d > logcat.txt
 for f in live video wide picture snapped; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
 echo "----- crash lines -----"

@@ -18,6 +18,9 @@ Reads a video of an over-the-board game and saves it as PGN. Kotlin, Android 8.1
 4. Play. A promotion is taken to be a queen (tap the move to change it). Don't move the phone
    during a game.
 
+- A beep tells you a move was read. No beep: lift the piece and put it back, or wait a moment.
+- Bug button (top right): saves a recording of the latest game (small pictures of the board and
+  what was read), for working out why a move was missed.
 - Undo button (curved arrow): correct or remove the last move.
 - Tap any move in the list to correct it.
 - Send button (paper plane): names and result, then Lichess, a file or share.

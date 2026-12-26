@@ -22,6 +22,12 @@ class VideoReader(context: Context, uri: Uri) : AutoCloseable {
 
         /** Straightens the board (a1 bottom left) and samples the middle of every square. */
         fun toBoard(source: Bitmap, corners: List<PointF>): BoardFrame {
+            val flat = flatten(source, corners)
+            return sample(flat).also { flat.recycle() }
+        }
+
+        /** The board seen from straight above, a1 bottom left. */
+        fun flatten(source: Bitmap, corners: List<PointF>): Bitmap {
             val src = corners.flatMap { listOf(it.x, it.y) }.toFloatArray()
             val s = SIZE.toFloat()
             val dst = floatArrayOf(0f, s, s, s, s, 0f, 0f, 0f) // a1, h1, h8, a8
@@ -29,9 +35,12 @@ class VideoReader(context: Context, uri: Uri) : AutoCloseable {
             matrix.setPolyToPoly(src, 0, dst, 0, 4)
             val flat = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
             Canvas(flat).drawBitmap(source, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+            return flat
+        }
+
+        fun sample(flat: Bitmap): BoardFrame {
             val px = IntArray(SIZE * SIZE)
             flat.getPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
-            flat.recycle()
 
             val block = 3
             val margin = (CELL - SAMPLES * block) / 2

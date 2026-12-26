@@ -7,6 +7,8 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -35,7 +37,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-private const val EVERY_MS = 500L
+private const val EVERY_MS = 200L
+private const val SAVE_RECORDING = 43
 private val CORNERS = listOf("a1", "h1", "h8", "a8")
 
 class LiveActivity : Activity() {
@@ -69,6 +72,9 @@ class LiveActivity : Activity() {
     private lateinit var panel: LinearLayout
     private lateinit var root: FrameLayout
     private val export = Export(this)
+    private lateinit var debug: ImageButton
+    private lateinit var recorder: Recorder // used on the worker thread only
+    private var beeper: ToneGenerator? = null
 
     // Only touched on the main thread.
     private var tracker = Tracker()
@@ -93,6 +99,9 @@ class LiveActivity : Activity() {
             }
         }
         preview = PreviewView(this)
+        recorder = Recorder(File(getExternalFilesDir(null), "recording"))
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        beeper = try { ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: RuntimeException) { null }
         overlay = OverlayView(this) { snapMessage = ""; updateHint() }
         overlay.onFourth = { snapGrid() }
         diagram = DiagramView(this)
@@ -108,6 +117,7 @@ class LiveActivity : Activity() {
                 if (lying) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             requestedOrientation = orientationChoice
         }
+        debug = iconButton("Save game recording", R.drawable.ic_bug, "#455A64") { saveRecording() }
         reset = iconButton("Reset", R.drawable.ic_reset, "#C62828") { askReset() }
         undo = iconButton("Undo or correct last move", R.drawable.ic_undo, "#F57C00") { correct(tracker.moves.lastIndex) }
         send = iconButton("Save or send", R.drawable.ic_send, "#1565C0") { sendGame() }
@@ -135,7 +145,7 @@ class LiveActivity : Activity() {
         val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val shade = Color.argb(170, 0, 0, 0)
         val all = listOf(video, redo, snap, reset, undo, start, send)
-        for (v in all + listOf(turnScreen, status, diagram, moveList)) (v.parent as? ViewGroup)?.removeView(v)
+        for (v in all + listOf(turnScreen, debug, status, diagram, moveList)) (v.parent as? ViewGroup)?.removeView(v)
 
         val buttons = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, px(8), 0, px(8)) }
         for (b in all) {
@@ -181,6 +191,9 @@ class LiveActivity : Activity() {
         }
         if (wide) controls.gravity = Gravity.BOTTOM
         status.setPadding(status.paddingLeft, status.paddingTop, if (wide) px(12) else px(70), status.paddingBottom)
+        root.addView(debug, FrameLayout.LayoutParams(px(48), px(48), Gravity.TOP or Gravity.RIGHT).apply {
+            setMargins(0, px(if (wide) 64 else 76), px(10), 0)
+        })
         root.addView(turnScreen, FrameLayout.LayoutParams(px(48), px(48), Gravity.TOP or Gravity.RIGHT).apply {
             setMargins(0, px(if (wide) 8 else 20), px(10), 0)
         })
@@ -219,13 +232,16 @@ class LiveActivity : Activity() {
     }
 
     /** What the preview shows on screen, without the overlay. */
-    private fun cameraPicture(): Bitmap? {
-        val raw = preview.getBitmap(preview.width, preview.height) ?: return null
+    private fun cameraPicture(scale: Float = 1f): Bitmap? {
+        val width = (preview.width * scale).toInt()
+        val height = (preview.height * scale).toInt()
+        val raw = preview.getBitmap(width, height) ?: return null
         // getBitmap leaves out the turn set on the view, so apply the same one here.
         val turn = preview.getTransform(null)
         if (turn.isIdentity) return raw
+        val scaled = Matrix(turn).apply { preScale(1 / scale, 1 / scale); postScale(scale, scale) }
         val turned = Bitmap.createBitmap(raw.width, raw.height, Bitmap.Config.ARGB_8888)
-        Canvas(turned).drawBitmap(raw, turn, Paint(Paint.FILTER_BITMAP_FLAG))
+        Canvas(turned).drawBitmap(raw, scaled, Paint(Paint.FILTER_BITMAP_FLAG))
         raw.recycle()
         return turned
     }
@@ -253,6 +269,7 @@ class LiveActivity : Activity() {
 
     override fun onDestroy() {
         worker.shutdown()
+        beeper?.release()
         super.onDestroy()
     }
 
@@ -323,14 +340,17 @@ class LiveActivity : Activity() {
     /** While playing, takes a picture from the preview and processes it in the background. */
     private fun look() {
         if (!playing || busy || !preview.isAvailable || overlay.corners.size < 4) return
-        val picture = cameraPicture() ?: return
+        val picture = cameraPicture(0.5f) ?: return
         val corners = overlay.corners.toList()
         val time = SystemClock.elapsedRealtime() - startedAt
         val game = startedAt
         busy = true
         worker.execute {
-            val board = VideoReader.toBoard(picture, corners)
+            val flat = VideoReader.flatten(picture, corners.map { PointF(it.x * 0.5f, it.y * 0.5f) })
             picture.recycle()
+            val board = VideoReader.sample(flat)
+            recorder.frame(flat, board, time)
+            flat.recycle()
             main.post {
                 busy = false
                 // Ignore a picture from before "New game" or a corner change.
@@ -338,6 +358,8 @@ class LiveActivity : Activity() {
                 val before = tracker.moves.size
                 tracker.add(board, time)
                 if (tracker.moves.size == before) return@post
+                beeper?.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
+                note("$time read " + Pgn.sanList(tracker.moves.map { it.move }).drop(before).joinToString(" "))
                 showGame()
             }
         }
@@ -349,6 +371,7 @@ class LiveActivity : Activity() {
         show(start, !playing && count == 4 && !snapping)
         show(video, !playing)
         show(turnScreen, !playing)
+        show(debug, startedAt > 0)
         show(redo, !playing && count > 0)
         show(snap, !playing && count == 4 && !snapping)
         show(reset, playing)
@@ -398,6 +421,9 @@ class LiveActivity : Activity() {
         tracker = Tracker()
         startedAt = SystemClock.elapsedRealtime()
         playing = true
+        val header = "version 0.6, corners " + overlay.corners.joinToString(" ") { "${it.x.toInt()},${it.y.toInt()}" } +
+            " in ${overlay.width}x${overlay.height}"
+        worker.execute { recorder.start(header) }
         overlay.locked = true
         // The picture must not turn during a game.
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
@@ -459,6 +485,8 @@ class LiveActivity : Activity() {
             .setItems((listOf(remove) + legal.map { position.san(it) }).toTypedArray()) { _, i ->
                 // The game may have been reset while the list was open.
                 if (tracker.moves.getOrNull(ply)?.move != current) return@setItems
+                note("${SystemClock.elapsedRealtime() - startedAt} corrected ply $ply " +
+                    "${position.san(current)} to ${if (i == 0) "nothing" else position.san(legal[i - 1])}")
                 tracker.correct(ply, if (i == 0) null else legal[i - 1])
                 showGame()
             }.show()
@@ -489,6 +517,27 @@ class LiveActivity : Activity() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) =
-        export.onResult(requestCode, resultCode, data)
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != SAVE_RECORDING) return export.onResult(requestCode, resultCode, data)
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) return
+        worker.execute {
+            val message = try {
+                contentResolver.openOutputStream(uri, "wt")!!.use { recorder.zipTo(it) }
+                "Recording saved"
+            } catch (e: Exception) {
+                "Could not save: ${e.message}"
+            }
+            main.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun note(line: String) = worker.execute { recorder.note(line) }
+
+    private fun saveRecording() {
+        val name = "chess-recording-" + SimpleDateFormat("MMdd-HHmm", Locale.US).format(Date()) + ".zip"
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/zip").putExtra(Intent.EXTRA_TITLE, name)
+        startActivityForResult(intent, SAVE_RECORDING)
+    }
 }
