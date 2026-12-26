@@ -70,6 +70,14 @@ for c in "20 25" "20 75" "55 75" "55 25"; do
 done
 sleep 8
 adb exec-out screencap -p > snapped.png
+tap "Video"
+sleep 8
+adb exec-out screencap -p > live.png
+adb shell input keyevent 4
+sleep 5
+tap "Start game"
+sleep 6
+adb exec-out screencap -p > video.png
 adb logcat -d > logcat.txt
 for f in live video wide picture snapped; do echo "IMG $f BEGIN"; base64 -w 200 $f.png; echo "IMG $f END"; done
 echo "----- crash lines -----"
