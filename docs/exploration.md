@@ -1,21 +1,49 @@
 # Exploration (27 December 2026)
 
-## Questions to answer first
+## The key finding
 
-1. Can a detector trained on photos of the actual set name the pieces reliably?
-2. How many photos does that take?
-3. Is it fast enough on the phone?
+Learning one set from its starting position has been done. The chesscog paper fine-tuned on
+**two photos** of the starting position of a new set and reached **99.83 % per square**
+(89 % of 27 test boards fully correct, the rest one mistake).
+https://arxiv.org/pdf/2104.14963 and https://github.com/georgw777/chesscog (licence not checked).
+That training was not done on a phone, and its set and camera angles differ from ours.
 
-## Found so far
+## Design that follows
 
-- A ready-made small YOLO model (yamero999/chess-piece-detection-yolo11n, Apache-2.0 on its
-  card) named only 7 of 32 pieces in one screenshot from the earlier app, most of them wrong.
-  The way it was fed was not verified.
-- https://huggingface.co/NAKSTStudio/yolov8m-chess-piece-detection : larger, AGPL-3.0, no accuracy figures.
-- https://universe.roboflow.com/joseph-nelson/chess-pieces-new : public domain labelled photos,
-  one camera angle, reports 98.9% mAP@50.
-- https://arxiv.org/html/2608.30762v1 (ChessQueries): reads a whole board with a large model;
-  99.2% of boards fully correct on its main real-photo set. Untested on phones.
-- https://www.ultralytics.com/licensing : free use of YOLOv8/11 requires publishing the whole
-  project under AGPL-3.0.
-- 3D scanning with ARCore depth needs the phone to move; it looks poorly suited to a stand.
+- **Scan:** many frames from around the board. The board grid gives each frame's viewpoint,
+  so every piece can be cut out and labelled automatically.
+- **Recognise per square:** once the corners are known, the app only has to say what stands
+  on each square. A small classifier is enough; a YOLO detector is probably not needed.
+- **Follow:** compare each still picture with what each legal move would look like.
+
+## Ways to learn on the phone (to test, in this order)
+
+1. Image embeddings and nearest neighbour. A ready-made network turns a cut-out into numbers;
+   the scan supplies the examples. No training step.
+   https://developers.google.com/edge/mediapipe/solutions/vision/image_embedder/android
+2. Train only a small last layer on top of those numbers.
+3. A 3D shape per piece type from the scan (turned wooden pieces are round, knights aside),
+   compared with what the fixed camera sees. More work; keep in reserve.
+
+ARCore can report the camera's position during the scan
+(https://developers.google.com/ar/reference/java/com/google/ar/core/Camera), if the board
+grid alone is not enough.
+
+## Risks
+
+- Pawns and bishops of the user's set look alike.
+- Pieces hide each other when the fixed camera is low.
+- Light changes between scan and game.
+- A piece in mid-board is seen from an angle or in light the scan did not cover.
+
+## Proposed steps
+
+| Date | Step | Passes if |
+| --- | --- | --- |
+| Mon 28 Dec | Scan screen that saves labelled cut-outs | User scans the set |
+| Tue 29 Dec | Recognition test on the user's set | Pieces named well enough to continue |
+| Wed 30 Dec | Fixed-phone following | Moves appear during a game |
+| Thu 31 Dec | PGN and test games | A full game with at most one correction |
+| Fri 1 Jan | Buffer | |
+
+The 29 December test decides whether this approach continues.
