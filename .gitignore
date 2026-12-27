@@ -1,0 +1,6 @@
+# Photos of boards can show people and homes. Never commit them.
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.zip
