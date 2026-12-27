@@ -74,6 +74,16 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Hide the status and navigation bars; a swipe brings them back for a moment. */
+    @Suppress("DEPRECATION")
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+    }
+
     private fun button(description: String, icon: Int, color: String, action: () -> Unit) = ImageButton(this).apply {
         contentDescription = description
         setImageResource(icon)

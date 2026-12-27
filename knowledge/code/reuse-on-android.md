@@ -3,7 +3,7 @@ type: Analysis
 title: Reusing chesscog on a phone
 description: What can be carried over, what must be rewritten, and code details to watch.
 status: draft
-generated: { by: claude-code/claude-sonnet-5-6, at: "2026-12-27T22:04:48Z" }
+generated: { by: claude-code/claude-sonnet-5-6, at: "2026-12-27T22:45:00Z" }
 sources:
   - id: code
     resource: https://github.com/georgw777/chesscog/tree/4e9c22d76c75615d4e9a4cd567679f4caa00dec7
@@ -12,7 +12,9 @@ sources:
 
 # Reusing chesscog on a phone
 
-This is our reading of the code, not something the authors claim. None of it is tested.[^code]
+This is our reading of the code, not something the authors claim.[^code] Tested so far: the
+occupancy network converted to ONNX and its crops rewritten in Kotlin (`core/`), with corners
+tapped by the user instead of found automatically.
 
 | Part | On Android |
 | --- | --- |

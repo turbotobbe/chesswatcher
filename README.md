@@ -7,7 +7,28 @@ Read a chess position from a phone camera, building on the
 ## MVP proof of concept
 
 One thing only: **take a photo of a board and show which squares are occupied**, using the
-pretrained model on the phone. See the [requirements](docs/requirements.md). Not built yet.
+pretrained model on the phone. See the [requirements](docs/requirements.md).
+
+## Install
+
+Open the latest run under [Actions](https://github.com/turbotobbe/chesswatcher/actions) on the
+phone (branch `piece-recognition`), tap `board-squares.apk` under Artifacts and install it. It
+installs as **Board squares**, next to the earlier app.
+
+## Use
+
+1. Put the phone on a stand, in landscape (see below).
+2. Tap the four corners of the playing squares, not of the wooden frame. The grid snaps to the
+   board. Drag a corner if it is off.
+3. Press the camera button. Occupied squares are marked on the photo. Press again to go back.
+4. The red button resets the corners.
+
+## Build
+
+GitHub Actions builds on every push: it downloads the pretrained model, converts it to ONNX
+(`tools/get-model.sh`), builds the app and tries it on an emulator (`tools/smoke-test.sh`).
+The model is not stored here. It is chesscog's, MIT licence
+([copy](tools/model/LICENSE-chesscog)).
 
 ## Where to put the camera
 
@@ -23,7 +44,8 @@ The model learned from rendered images, so copy their camera:
 | Light | Even light without strong glare |
 
 With 5 cm squares that is about **55 cm from the centre, 40 to 50 cm above the board, and
-10 to 20 cm behind your edge of it**. Scale this to your own square size.
+10 to 20 cm behind your edge of it**. Scale this to your own square size. The app expects
+the camera behind a player (White or Black), not at the side.
 
 The angle, distance and side come from the paper's image renderer (which used 1200 x 800
 images); framing margin and glare are our own advice. None of it is tested with our app yet.

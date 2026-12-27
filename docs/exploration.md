@@ -16,5 +16,10 @@ See [results](../knowledge/paper/results.md). That is one set and 27 photos.
 
 - The published occupancy model is a 42 MB download.
 - It was trained on camera views from a player's side, 45 to 60 degrees up.
-- Nothing from chesscog has been run by us yet.
+- The occupancy model, converted to ONNX, gave the same output as a separate numpy
+  calculation of the network (random input, largest difference 0.000003).
+- On one photo of our own board it read all 64 squares correctly (corners marked by hand).
+  The app's own Kotlin cropping, with snapped corners, gave the same 64 answers on that photo.
+- The app runs on an Android emulator: corners, photo and model all work (3.5 s per photo
+  there). Not yet tried on a real phone.
 - See [reusing chesscog on a phone](../knowledge/code/reuse-on-android.md).
