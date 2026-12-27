@@ -20,12 +20,12 @@ This is our reading of the code, not something the authors claim. None of it is 
 | Crop geometry | Small, rewrite in Kotlin and keep the numbers identical |
 | Normalisation | Keep ImageNet mean and deviation |
 | Corner finding | Rewrite using OpenCV for Android; clustering steps need their own code. Or let the user tap corners |
-| Fine-tuning | The open problem: designed for a GPU |
+| Fine-tuning | Not needed for the occupancy proof of concept |
 
 Details to watch:
 
-- `sort_corner_points` and the `--white` / `--black` flag fix the orientation; a camera at the
-  side of the board needs the warped image turned first.
+- `sort_corner_points` and the `--white` / `--black` flag fix the orientation; the model expects a camera at a
+  player's side.
 - `_quantize_points` filters rows with `xmin`/`xmax` where `ymin`/`ymax` looks intended.
 - `_classify_occupancy` always runs on all 64 squares; pieces only on occupied ones.
 

@@ -1,25 +1,23 @@
 ---
 type: Project Note
 title: What this means for Chesswatcher
-description: How the paper compares with what we want, and the open decisions.
+description: How the paper applies to the occupancy proof of concept.
 status: draft
-generated: { by: claude-code/claude-sonnet-5-6, at: "2026-12-27T22:04:48Z" }
+generated: { by: claude-code/claude-sonnet-5-6, at: "2026-12-27T22:17:47Z" }
 ---
 
 # What this means for Chesswatcher
 
-Development process and feature set are **to be decided**. Nothing here is a plan.
+The first step is a [proof of concept](../../docs/requirements.md): photograph a board and
+report which squares are occupied, with the pretrained model on the phone.
 
-| We want | The paper gives |
+| The proof of concept needs | The paper gives |
 | --- | --- |
-| Learn my set before the game | [Two starting-position photos](../paper/transfer-learning.md) |
-| Phone fixed where it fits best | Trained for 45 to 60 degrees, at a player's side |
-| Follow a live game | Single photos only; following would be ours to add |
-| Runs on an Android phone | Python; see [reuse](../code/reuse-on-android.md) |
+| Occupied squares from one photo | [Occupancy classification](../paper/occupancy-classification.md) |
+| Board corners | [Automatic finder](../paper/board-localisation.md), or tapping |
+| Running on Android | Python; see [reuse](../code/reuse-on-android.md) |
 
-Open decisions:
+For where to put the phone, see the [README](../../README.md#where-to-put-the-camera).
 
-1. Where does fine-tuning run: a computer, a cloud service or the phone?
-2. Must the phone be at a player's side? At the side of the board the crops no longer fit.
-3. Do we use the chess rules to correct readings? The paper does not.
-
+Later features, such as naming pieces ([needs fine-tuning](../paper/transfer-learning.md)) or
+following a game, are not decided.
