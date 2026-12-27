@@ -60,7 +60,8 @@ private const val HOLD_TWO_MS = 1300L // two moves at once explain almost anythi
 private const val DARKEST_SHADOW = 0.7f
 private const val GOOD_ENOUGH = 0.2
 private const val MOST_UNEXPLAINED = 1.2
-private const val SUSPICIOUS = 0.2
+private const val FAINT = 0.75f
+        const val SUSPICIOUS = 0.2
 
 data class Detected(val move: Move, val timeMs: Long, val uncertain: Boolean)
 
@@ -112,14 +113,19 @@ class Tracker(
         if (found == null) { pending = null; return }
         // A shadow or a hand on its way can look like a move for a moment, so wait and see.
         val waiting = pending
-        if (waiting == null || waiting.first != found.first) { pending = found.first to timeMs; return }
-        val needed = if (found.first.size > 1) HOLD_TWO_MS else HOLD_MS
+        if (waiting == null || waiting.first != found.moves) { pending = found.moves to timeMs; return }
+        val needed = if (found.moves.size > 1) HOLD_TWO_MS else HOLD_MS
         if (timeMs - waiting.second < needed) return
         pending = null
-        for ((i, move) in found.first.withIndex()) {
+        if (found.amends) {
+            moves.removeAt(moves.lastIndex)
+            position = Position.start()
+            for (d in moves) position = position.play(d.move)
+        }
+        for ((i, move) in found.moves.withIndex()) {
             val ply = moves.size
             val chosen = fixed[ply]?.takeIf { it in position.legalMoves() } ?: move
-            val doubt = fixed[ply] == null && (found.second || chosen.promotion != null || i > 0)
+            val doubt = fixed[ply] == null && (found.uncertain || chosen.promotion != null || i > 0)
             moves.add(Detected(chosen, timeMs, doubt))
             position = position.play(chosen)
         }
@@ -152,8 +158,30 @@ class Tracker(
         }
     }
 
+    /** What the picture says was played. With [amends], the move takes the place of the last one. */
+    private data class Reading(val moves: List<Move>, val uncertain: Boolean, val amends: Boolean)
+
     /** A move, or two, with how well it explains the picture. */
-    private class Choice(val moves: List<Move>, val score: Double, val unexplained: Double)
+    private class Choice(val moves: List<Move>, val score: Double, val unexplained: Double, val amends: Boolean = false)
+
+    private fun isCastle(p: Position, m: Move) =
+        p.board[m.from].uppercaseChar() == 'K' && (m.to - m.from == 2 || m.from - m.to == 2)
+
+    /**
+     * Castling is often played rook first, and the rook's part looks like a move of its own.
+     * If the last move was such a rook move, this is the castle it may have been the start of.
+     */
+    private fun halfCastle(): Pair<Move, Position>? {
+        val last = moves.lastOrNull()?.move ?: return null
+        var before = Position.start()
+        for (d in moves.dropLast(1)) before = before.play(d.move)
+        val castle = before.legalMoves().firstOrNull { m ->
+            val kingSide = m.to > m.from
+            isCastle(before, m) &&
+                last.from == (if (kingSide) m.to + 1 else m.to - 2) && last.to == (if (kingSide) m.to - 1 else m.to + 1)
+        } ?: return null
+        return castle to before.play(castle)
+    }
 
     /** How tall each piece is, in squares. */
     private fun tall(piece: Char) = when (piece.uppercaseChar()) {
@@ -184,15 +212,20 @@ class Tracker(
         val lean = HashSet<Int>()
         var score = 0.0
         var silent = 0
+        var faint = 0
         for (square in core) {
             val seenOn = covers(square, before[square]) + covers(square, after[square])
             lean.addAll(seenOn)
             val evidence = diff[square] - changeThreshold
             score += 2 * evidence.coerceIn(-0.2f, 0.4f)
             // Neither the square nor anything its piece leans over changed.
-            if (seenOn.none { diff[it] > changeThreshold } && evidence <= 0) silent++
+            if (seenOn.none { diff[it] > changeThreshold } && evidence <= 0) {
+                // Some pieces hardly stand out from their square: just short of the threshold.
+                if (diff[square] > FAINT * changeThreshold) faint++ else silent++
+            }
         }
-        if (silent > (if (core.size > 2) 1 else 0)) return null
+        val allowed = if (core.size > 2) 1 else 0
+        if (silent > allowed) return null
         var outside = 0.0
         for (square in 0..63) {
             if (square in core) continue
@@ -200,20 +233,41 @@ class Tracker(
             if (square in lean) score += 0.5 * extra.coerceAtMost(0.4f) else outside += extra
         }
         if (outside > MOST_UNEXPLAINED) return null
+        // A faint square is only believed when the move explains everything else,
+        // and the biggest change in the picture is on one of its own squares.
+        if (silent + faint > allowed && (outside > SUSPICIOUS || core.maxOf { diff[it] } < diff.max())) return null
         // Squares compared per changed square, so that castling does not win just by being bigger.
         return Choice(moves, (score - outside) * 2 / maxOf(2, core.size), outside)
     }
 
     /** Returns the moves and whether another choice scored almost as well. */
-    private fun explain(diff: FloatArray): Pair<List<Move>, Boolean>? {
+    private fun explain(diff: FloatArray): Reading? {
         fun usual(m: Move) = m.promotion == null || m.promotion == 'Q'
         var choices = position.legalMoves().filter(::usual).mapNotNull { m ->
             rate(diff, position.board, position.play(m).board, listOf(m))
-        }.sortedByDescending { it.score }
+        }
+        // Or the king now follows the rook: then the last move was really castling.
+        val amendment = halfCastle()?.let { (castle, after) ->
+            rate(diff, position.board, after.board, listOf(castle))?.let { Choice(it.moves, it.score, it.unexplained, true) }
+        }
+        choices = (choices + listOfNotNull(amendment)).sortedByDescending { it.score }
+        // Seen all at once, castling covers more squares and can score below a move of its rook.
+        // If the king's new square and both rook squares changed, no other single move does that.
+        choices.firstOrNull { c ->
+            val m = c.moves[0]
+            if (c.amends || !isCastle(position, m)) return@firstOrNull false
+            val kingSide = m.to > m.from
+            val rookFrom = if (kingSide) m.to + 1 else m.to - 2
+            val rookTo = if (kingSide) m.to - 1 else m.to + 1
+            val leans = m.to in covers(rookTo, position.board[rookFrom])
+            listOf(m.to, rookFrom, rookTo).all { diff[it] > changeThreshold } &&
+                (!leans || diff[m.from] > changeThreshold)
+        }?.let { castle -> choices = listOf(castle) }
 
         // No single move explains it all: maybe two were played before we could look.
         val single = choices.firstOrNull()
-        if (single == null || single.score < GOOD_ENOUGH || single.unexplained > SUSPICIOUS) {
+        val castled = single != null && single.moves.size == 1 && isCastle(position, single.moves[0])
+        if (single == null || single.score < GOOD_ENOUGH || (single.unexplained > SUSPICIOUS && !castled)) {
             val pairs = ArrayList<Choice>()
             for (a in position.legalMoves().filter(::usual)) {
                 val middle = position.play(a)
@@ -231,6 +285,6 @@ class Tracker(
         }
         val best = choices.firstOrNull() ?: return null
         if (best.score < GOOD_ENOUGH) return null
-        return best.moves to (choices.size > 1 && best.score - choices[1].score < 0.1)
+        return Reading(best.moves, choices.size > 1 && best.score - choices[1].score < 0.1, best.amends)
     }
 }

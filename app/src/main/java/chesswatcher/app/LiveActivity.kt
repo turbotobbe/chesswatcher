@@ -355,11 +355,13 @@ class LiveActivity : Activity() {
                 busy = false
                 // Ignore a picture from before "New game" or a corner change.
                 if (!playing || game != startedAt || overlay.corners != corners) return@post
-                val before = tracker.moves.size
+                val before = tracker.moves.map { it.move }
                 tracker.add(board, time)
-                if (tracker.moves.size == before) return@post
+                val now = tracker.moves.map { it.move }
+                if (now == before) return@post
                 beeper?.startTone(ToneGenerator.TONE_PROP_BEEP, 150)
-                note("$time read " + Pgn.sanList(tracker.moves.map { it.move }).drop(before).joinToString(" "))
+                val first = before.indices.firstOrNull { before[it] != now[it] } ?: before.size
+                note("$time read " + Pgn.sanList(now).drop(first).joinToString(" "))
                 showGame()
             }
         }

@@ -180,6 +180,24 @@ fun main() {
     for (i in 0 until 40) shaded.add(render(Position.start(), noise4, shadow = i in 8..30), i * 240L)
     check("a shadow is not a move: ${Pgn.sanList(shaded.moves.map { it.move })}", shaded.moves.isEmpty())
 
+    // Castling, seen all at once and seen rook first.
+    val castle = parse("e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6")
+    for (rookFirst in listOf(false, true)) {
+        val t = Tracker()
+        val noise5 = Random(41)
+        var p = Position.start()
+        var time = 0L
+        fun hold(board: Position) = repeat(6) { t.add(render(board, noise5), time); time += 240 }
+        hold(p)
+        for (m in castle) {
+            if (rookFirst && p.san(m) == "O-O") hold(p.play(Move(7, 5)).let { Position(it.board, true, "KQkq", -1) })
+            p = p.play(m)
+            hold(p)
+        }
+        val read = Pgn.sanList(t.moves.map { it.move })
+        check("castling${if (rookFirst) ", rook first" else ""}: $read", t.moves.map { it.move } == castle)
+    }
+
     println(Pgn.write(opera, "Morphy", "Allies", result = "1-0"))
     if (failures > 0) kotlin.system.exitProcess(1)
 }

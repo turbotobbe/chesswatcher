@@ -21,6 +21,8 @@ fun load(f: File): BoardFrame {
     return BoardFrame.normalised(raw)
 }
 
+val STEP = (System.getenv("STEP") ?: "240").toLong()
+
 fun frames(dir: String): List<Pair<Long, BoardFrame>> {
     val saved = File(dir).listFiles()!!.filter { it.extension == "jpg" }.sortedBy { it.name }.map { it.nameWithoutExtension.toLong() to load(it) }
     val out = ArrayList<Pair<Long, BoardFrame>>()
@@ -28,8 +30,8 @@ fun frames(dir: String): List<Pair<Long, BoardFrame>> {
         out.add(p)
         // Pictures are only stored when something changed, so repeat them over the gaps.
         val next = saved.getOrNull(i + 1)?.first ?: (p.first + 2000)
-        var t = p.first + 240
-        while (t < next - 100) { out.add(t to p.second); t += 240 }
+        var t = p.first + STEP
+        while (t < next - 100) { out.add(t to p.second); t += STEP }
     }
     return out
 }
@@ -42,9 +44,10 @@ fun main(args: Array<String>) {
     println("camera u=%.1f v=%.1f height=%.1f".format(cam.u, cam.v, cam.height))
     val t = Tracker(camera = cam)
     for ((time, f) in frames(args[0])) {
-        val before = t.moves.size
+        val before = t.moves.map { it.move }
         t.add(f, time)
-        if (t.moves.size > before) println("$time " + Pgn.sanList(t.moves.map { it.move }).drop(before))
+        val now = t.moves.map { it.move }
+        if (now != before) println("$time " + Pgn.sanList(now).drop(before.indices.firstOrNull { before[it] != now[it] } ?: before.size))
     }
     println(Pgn.sanList(t.moves.map { it.move }))
 }
