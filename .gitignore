@@ -4,3 +4,9 @@
 *.png
 *.mp4
 *.zip
+
+build/
+.gradle/
+signing.keystore
+*.onnx
+*.pt
