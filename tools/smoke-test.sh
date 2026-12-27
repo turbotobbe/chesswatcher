@@ -6,8 +6,9 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell am start -W -n chesswatcher.squares/chesswatcher.app.MainActivity
 sleep 15
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb shell cat /sdcard/ui.xml; }
-# Screen size as turned, from the outermost view.
-size=$(dump | grep -o 'bounds="\[0,0\]\[[0-9]*,[0-9]*\]"' | head -1 | sed 's/.*\]\[\([0-9]*\),\([0-9]*\)\].*/\1 \2/')
+# Screen size as turned, read from a screenshot.
+adb exec-out screencap -p > screen.png
+size=$(python3 -c "from PIL import Image; print(*Image.open('screen.png').size)")
 w=${size% *}; h=${size#* }
 echo "screen $w x $h"
 for p in "30 30" "65 30" "68 75" "27 75"; do
