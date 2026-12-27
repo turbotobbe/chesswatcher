@@ -9,14 +9,21 @@ dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null && adb shell cat /
 # Screen size as turned, from the outermost view.
 size=$(dump | grep -o 'bounds="\[0,0\]\[[0-9]*,[0-9]*\]"' | head -1 | sed 's/.*\]\[\([0-9]*\),\([0-9]*\)\].*/\1 \2/')
 w=${size% *}; h=${size#* }
+echo "screen $w x $h"
 for p in "30 30" "65 30" "68 75" "27 75"; do
   adb shell input tap $((w * ${p% *} / 100)) $((h * ${p#* } / 100)); sleep 1
 done
 sleep 8
+dump | grep -o 'text="Tap[^"]*"\|text="Press[^"]*"\|text="Snap[^"]*"\|text="No clear[^"]*"' || true
 button=$(dump | tr '>' '\n' | grep 'content-desc="Take photo"' | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/')
 set -- $button
+echo "button $button"
 adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 sleep 30
 adb exec-out screencap -p > screen.png
 dump | grep -o 'text="[^"]*"'
+adb logcat -d | grep -E "AndroidRuntime|chesswatcher|ANR in" | tail -30 || true
+# Small copy of the screen for the log.
+python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resize((640, $h * 640 // $w)).save('small.jpg', quality=50)" \
+  && echo SHOT "$(base64 -w0 small.jpg)" || true
 dump | grep -q 'squares occupied'

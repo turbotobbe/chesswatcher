@@ -21,7 +21,7 @@ jobs:
         run: GRADLE_LIB="$(dirname "$(dirname "$(readlink -f "$(which gradle)")")")/lib" sh run-core-tests.sh
       - name: Get and convert the model
         run: |
-          python3 -m pip install --quiet numpy
+          python3 -m pip install --quiet numpy pillow
           sh tools/get-model.sh
       - name: Build app
         run: gradle :app:assembleDebug
