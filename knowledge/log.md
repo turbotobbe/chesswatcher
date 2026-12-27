@@ -1,0 +1,5 @@
+# Log
+
+## 2026-12-27
+
+- **Creation**: bundle made from the chesscog paper, thesis source and code. The paper was read through a web tool that returns it in condensed form; the thesis source and the code were read directly (main chapters; background and implementation chapters not read).

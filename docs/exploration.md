@@ -5,7 +5,7 @@
 Learning one set from its starting position has been done. The chesscog paper fine-tuned on
 **two photos** of the starting position of a new set and reached **99.83 % per square**
 (89 % of 27 test boards fully correct, the rest one mistake).
-https://arxiv.org/pdf/2104.14963 and https://github.com/georgw777/chesscog (licence not checked).
+https://arxiv.org/pdf/2104.14963 and https://github.com/georgw777/chesscog (MIT licence). Details are in [the knowledge folder](../knowledge/index.md).
 That training was not done on a phone, and its set and camera angles differ from ours.
 
 ## Design that follows
