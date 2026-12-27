@@ -29,3 +29,18 @@ jobs:
         run: cp app/build/outputs/apk/debug/app-debug.apk board-squares.apk
       - uses: actions/upload-artifact@v7
         with: { path: board-squares.apk, archive: false }
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Try the app on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          profile: pixel_5
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back virtualscene
+          script: sh tools/smoke-test.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { path: screen.png, archive: false }

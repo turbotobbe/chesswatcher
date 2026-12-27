@@ -10,3 +10,4 @@ build/
 signing.keystore
 *.onnx
 *.pt
+__pycache__/
