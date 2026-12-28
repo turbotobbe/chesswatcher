@@ -1,5 +1,9 @@
 # Log
 
+## 2026-12-28
+
+- **Update**: the app now records games by comparing pictures; see the exploration notes.
+
 ## 2026-12-27
 
 - **Update**: occupancy proof of concept built; reuse notes now say what has been tested.

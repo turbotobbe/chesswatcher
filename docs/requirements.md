@@ -1,32 +1,24 @@
-# Requirements: MVP proof of concept
+# Requirements: game recorder
 
 ## Purpose
 
-Find out whether the chesscog pretrained occupancy model works on a phone, with a real board.
+Record an over-the-board game with an Android phone and get it in chess notation.
 
 ## The app
 
-- Full-screen camera view.
-- Setup: tap the four board corners; the grid snaps to the real board; corners can be dragged.
-- A reset button that starts the setup again.
-- A button with a camera icon that takes a photo.
-- The camera mostly stands at the side of the board; snapping works from any side.
-- A bug button shows the reading as a board with discs; squares are corrected by tapping, saved,
-  and sent as a zip for testing.
-- From the photo, work out which of the 64 squares are occupied, on the phone.
-
-Nothing else: no piece types, no game following, no saving or export.
+- Full-screen camera view; setup by tapping the four board corners, with auto-snap and reset.
+- All pieces are on the board at the start. The user presses the camera button for the
+  starting position and after every move.
+- The move is found by comparing the last two pictures, with the model's help. Only one or two
+  pieces moving (castling) and captures are considered; no move rules.
+- A bug button shows a board with discs to correct; the game is updated to match.
+- A done button gives the notation, to copy, share or send to Lichess.
+- The camera mostly stands at the side of the board.
 
 ## Model
 
 The pretrained occupancy classifier (ResNet18, MIT licence) as published by the author,
 without fine-tuning. See [occupancy classification](../knowledge/paper/occupancy-classification.md).
-
-## Decided
-
-- **Finding the board:** tapping with auto-snap, as in the earlier app. The paper's
-  [automatic finder](../knowledge/paper/board-localisation.md) is not used.
-- **Showing the result:** occupied squares are marked on the photo.
 
 ## Not decided
 

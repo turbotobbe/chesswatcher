@@ -25,11 +25,14 @@ See [results](../knowledge/paper/results.md). That is one set and 27 photos.
 - First try on a phone (27 Dec): many squares were wrong, for example a dark pawn behind a
   dark bishop, and a light pawn on a light square.
 
-## Using the game to correct the reading (idea, not built)
+## Phone photos of 28 December
 
-The starting position is known and each turn allows only a few dozen legal moves. Pick the legal
-move whose expected occupancy fits the model's probabilities best, instead of trusting single
-squares. Captures can be ambiguous from occupancy alone (the target stays occupied), so the
-look of the target square is needed too. The app on `master` already matches changes against
-legal moves.
-- See [reusing chesscog on a phone](../knowledge/code/reuse-on-android.md).
+Six photos of the starting position, camera at the side: the model read 1 to 19 squares wrong
+per photo, mostly pieces seen as empty. Its answers on the phone matched Python's, so the model
+is the limit, not the app.
+
+## Comparing pictures instead (built 28 December)
+
+On 50 recorded moves: model alone 36 right, picture difference alone 34, both together 47, and
+49 after allowing for pieces leaning into the squares behind them. Real moves changed their
+squares at least six times more than pictures with no move did.

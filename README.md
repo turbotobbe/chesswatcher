@@ -4,36 +4,40 @@ Read a chess position from a phone camera, building on the
 [chesscog paper](https://doi.org/10.3390/jimaging7060094) and its
 [pretrained models](https://github.com/georgw777/chesscog).
 
-## MVP proof of concept
+## What it does
 
-One thing only: **take a photo of a board and show which squares are occupied**, using the
-pretrained model on the phone. See the [requirements](docs/requirements.md).
+Records an over-the-board game: one picture per move, turned into chess notation on the phone.
+See the [requirements](docs/requirements.md).
 
 ## Install
 
 Open the latest run under [Actions](https://github.com/turbotobbe/chesswatcher/actions) on the
 phone (branch `piece-recognition`), tap `board-squares.apk` under Artifacts and install it. It
-installs as **Board squares**, next to the earlier app.
+installs as **Chess recorder**, next to the earlier app.
 
 ## Use
 
 1. Put the phone on a stand, in landscape (see below).
 2. Tap the four corners of the playing squares, not of the wooden frame. The grid snaps to the
    board. Drag a corner if it is off.
-3. Press the camera button. Occupied squares are marked on the photo. Press again to go back.
-4. The red button resets the corners.
+3. With the pieces in the starting position, press the camera button.
+4. After **every** move, press the camera button once, with hands off the board.
+5. If a move was read wrong, press the bug button and put the discs right (each tap: empty,
+   white, black), then save.
+6. The done button shows the notation: copy it, send it to Lichess or share it. **Send photos**
+   packs the game's pictures into a zip, for finding out why moves were read wrong.
 
-## Collect test images
+The game is kept if the app is closed. The red button only resets the corners.
 
-1. When you see an error, press the orange bug button (in live view it takes a new photo).
-2. A board shows a disc on each square the model read as occupied. Tap the wrong squares to
-   change them.
-3. Press the blue save button.
-4. Back in live view, the purple button packs the saved images into a zip in Downloads and
-   offers to share it.
+## How a move is found
 
-The zip holds each photo with its corners, the model's reading and the corrected answer. These
-photos are not to be committed here; the repository is public.
+The new picture is compared with the previous one, square by square, and the occupancy model's
+opinion of each square is weighed in. One piece moving, a capture, or castling is considered;
+the rules for how pieces move are not. A move that breaks them is flagged.
+
+On four games recorded earlier with another app (50 moves, same board) this found 49. The
+method was tuned on those same games, so expect worse on new ones. The model alone found 36.
+`tools/replay` reruns this; the pictures are not stored here.
 
 ## Build
 

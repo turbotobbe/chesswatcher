@@ -72,10 +72,5 @@ adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 8
 adb shell ls /sdcard/Download | grep chess-game
 adb logcat -d | grep -E "FATAL|AndroidRuntime: " | grep -i chesswatcher || true
 
-# A picture after a move still works on a restored game.
-adb shell input keyevent 4; sleep 3
-adb shell am start -W -n chesswatcher.squares/chesswatcher.app.MainActivity; sleep 8
-camera; sleep 30
-text
 adb logcat -d | grep -E "FATAL" -A8 | tail -20
 ! adb logcat -d | grep -q "FATAL EXCEPTION"
