@@ -151,7 +151,7 @@ class BoardView(context: Context) : View(context) {
         val dp = resources.displayMetrics.density
         canvas.drawColor(Color.BLACK)
         // The buttons are on the right, the message at the top.
-        val right = width - 100 * dp
+        val right = width - 118 * dp // clear of the camera button, which cancels
         val side = minOf(height - 72 * dp, right * 0.6f)
         board.set(right - side, 60 * dp, right, 60 * dp + side)
 
