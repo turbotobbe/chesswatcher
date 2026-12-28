@@ -3,6 +3,9 @@ package chesswatcher.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -10,32 +13,44 @@ import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.hardware.camera2.*
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.*
-import android.widget.FrameLayout
-import android.widget.ImageButton
-import android.widget.TextView
+import android.widget.*
+import chesswatcher.core.*
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 /**
- * Set up: tap the four corners. Then the camera button shows which squares are occupied, and
- * the bug button saves a wrong reading together with the right answer.
+ * Records a game: tap the board's four corners, take a picture of the starting position, then
+ * one after every move. The bug button puts a wrongly read move right; the done button shows
+ * the notation.
  */
 class MainActivity : Activity() {
     private lateinit var preview: PreviewView
     private lateinit var overlay: OverlayView
     private lateinit var status: TextView
+    private lateinit var moveList: TextView
     private lateinit var shoot: ImageButton
     private lateinit var bug: ImageButton
     private lateinit var save: ImageButton
+    private lateinit var rotate: ImageButton
+    private lateinit var done: ImageButton
     private lateinit var reset: ImageButton
     private lateinit var board: BoardView
-    private lateinit var export: ImageButton
-    private lateinit var samples: Samples
-    private var photo: Bitmap? = null // the frozen picture, or null while live
-    private var reading: BooleanArray? = null // what the model said about it
+    private lateinit var sheet: View
+    private lateinit var sheetText: TextView
+    private lateinit var store: Store
+    private var game = Game()
+    private var side = Side.LEFT
+    private var last: Reading? = null // the latest accepted picture; null until the game starts
+    private var before: Reading? = null // the one before the last move
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var model: Occupancy? = null // used on the worker thread only
@@ -55,42 +70,66 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        fun label(size: Float) = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = size
+            setBackgroundColor(Color.argb(170, 0, 0, 0))
+            setPadding(px(14), px(8), px(14), px(8))
+        }
         preview = PreviewView(this)
         overlay = OverlayView(this) { update() }
         overlay.onFourth = { snapCorners() }
-        status = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            setBackgroundColor(Color.argb(170, 0, 0, 0))
-            val dp = resources.displayMetrics.density
-            setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
-        }
-        shoot = button("Take photo", R.drawable.ic_camera, "#2E7D32") { if (photo != null) live() else takePhoto() }
-        reset = button("Reset", R.drawable.ic_reset, "#C62828") {
+        status = label(17f)
+        moveList = label(15f).apply { typeface = Typeface.MONOSPACE }
+        shoot = button("Take photo", R.drawable.ic_camera, "#2E7D32") { pressCamera() }
+        reset = button("Reset corners", R.drawable.ic_reset, "#C62828") {
             overlay.corners.clear()
-            live()
+            generation++
+            busy = false
+            overlay.show(null)
+            update()
         }
-        samples = Samples(this)
-        bug = button("Report a wrong reading", R.drawable.ic_bug, "#EF6C00") { report() }
-        save = button("Save", R.drawable.ic_save, "#1565C0") { saveSample() }
+        bug = button("Correct the board", R.drawable.ic_bug, "#EF6C00") { report() }
+        save = button("Save", R.drawable.ic_save, "#1565C0") { saveCorrection() }
+        rotate = button("Turn the board", R.drawable.ic_rotate, "#455A64") {
+            side = Side.values()[(side.ordinal + 1) % 4]
+            board.turn(side)
+        }
+        done = button("Done", R.drawable.ic_done, "#1565C0") { showSheet() }
         board = BoardView(this).apply { visibility = View.GONE }
-        export = button("Send saved images", R.drawable.ic_send, "#6A1B9A") { exportSamples() }
-        val dp = resources.displayMetrics.density
-        fun px(v: Int) = (v * dp).toInt()
+        sheet = sheet().apply { visibility = View.GONE }
+        store = Store(this)
+
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         root.addView(board, FrameLayout.LayoutParams(-1, -1))
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT).apply { setMargins(px(12), px(12), px(100), 0) })
-        root.addView(shoot, FrameLayout.LayoutParams(px(80), px(80), Gravity.RIGHT or Gravity.CENTER_VERTICAL).apply { rightMargin = px(20) })
-        root.addView(reset, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.BOTTOM).apply { setMargins(0, 0, px(34), px(20)) })
-        fun atTop(view: View, top: Int) = root.addView(view, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.TOP)
-            .apply { setMargins(0, px(top), px(34), 0) })
-        atTop(bug, 20)
-        atTop(save, 20)
-        atTop(export, 84)
+        root.addView(moveList, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(px(12), 0, 0, px(12)) })
+        fun atRight(view: View, size: Int, gravity: Int, top: Int, bottom: Int) =
+            root.addView(view, FrameLayout.LayoutParams(px(size), px(size), Gravity.RIGHT or gravity)
+                .apply { setMargins(0, px(top), px(if (size > 60) 20 else 34), px(bottom)) })
+        atRight(shoot, 80, Gravity.CENTER_VERTICAL, 0, 0)
+        atRight(bug, 52, Gravity.TOP, 20, 0)
+        atRight(save, 52, Gravity.TOP, 20, 0)
+        atRight(rotate, 52, Gravity.TOP, 84, 0)
+        atRight(done, 52, Gravity.BOTTOM, 0, 84)
+        atRight(reset, 52, Gravity.BOTTOM, 0, 20)
+        root.addView(sheet, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+
+        store.load()?.let {
+            game = it.game
+            side = it.side
+            last = it.last
+            before = it.before
+            overlay.corners.addAll(it.corners)
+        }
+        showMoves()
         update()
+        if (last != null) status.text = "Game restored. Check that the grid is on the board, then go on."
         worker.execute { model() }
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
@@ -129,27 +168,38 @@ class MainActivity : Activity() {
     /** The buttons and message for the current step. */
     private fun update() {
         val ready = overlay.corners.size == 4
-        val reporting = board.visibility == View.VISIBLE
-        shoot.isEnabled = ready && !busy
+        val correcting = board.visibility == View.VISIBLE
+        val playing = last != null
+        shoot.isEnabled = (ready || correcting) && !busy
         shoot.alpha = if (shoot.isEnabled) 1f else 0.35f
-        bug.visibility = if (ready && !reporting && !busy) View.VISIBLE else View.GONE
-        save.visibility = if (reporting) View.VISIBLE else View.GONE
-        reset.visibility = if (reporting) View.GONE else View.VISIBLE
-        export.visibility = if (photo == null && samples.count() > 0) View.VISIBLE else View.GONE
-        if (photo != null) return
-        status.text = if (ready) "Press the camera button. Drag a corner to adjust, or reset."
-        else "Tap the four corners of the playing squares (${overlay.corners.size} of 4)"
+        bug.visibility = if (playing && !correcting && !busy) View.VISIBLE else View.GONE
+        save.visibility = if (correcting) View.VISIBLE else View.GONE
+        rotate.visibility = if (correcting && game.moves.isEmpty()) View.VISIBLE else View.GONE
+        done.visibility = if (playing && !correcting && !busy) View.VISIBLE else View.GONE
+        reset.visibility = if (correcting) View.GONE else View.VISIBLE
+        moveList.visibility = if (playing && !correcting) View.VISIBLE else View.GONE
+        if (correcting || busy) return
+        status.text = when {
+            !ready -> "Tap the four corners of the playing squares (${overlay.corners.size} of 4)"
+            !playing -> "Set up the pieces, then press the camera button."
+            else -> "${lastMove()}  Press the camera after the next move."
+        }
     }
 
-    private fun live() {
-        generation++
-        busy = false
-        photo = null
-        reading = null
-        board.clear()
-        board.visibility = View.GONE
-        overlay.show(null)
-        update()
+    private fun sanMoves() = Pgn.sanList(game.moves).mapIndexed { i, text -> if (game.legal(i)) text else "$text?" }
+
+    private fun lastMove(): String {
+        if (game.moves.isEmpty()) return "Game started."
+        val ply = game.moves.size - 1
+        val warning = if (game.legal(ply)) "" else " is not a legal move: correct it with the bug button."
+        return "${ply / 2 + 1}${if (ply % 2 == 0) "." else "..."} ${sanMoves().last()}$warning"
+    }
+
+    private fun showMoves() {
+        val lines = sanMoves().chunked(2).mapIndexed { i, pair -> "${i + 1}. ${pair.joinToString("  ")}" }
+        moveList.text = if (lines.isEmpty()) "No moves yet" else lines.takeLast(4).joinToString("\n")
+        overlay.marks = if (game.moves.isEmpty()) emptyList()
+        else game.moves.last().let { listOf(viewIndex(it.from, side), viewIndex(it.to, side)) }
     }
 
     /** Move the tapped corners onto the real edges of the board. */
@@ -177,89 +227,220 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Freeze and read the picture; [then] is told what the model said. */
-    private fun takePhoto(then: () -> Unit = {}) {
+    private fun pressCamera() {
+        if (board.visibility == View.VISIBLE) return closeBoard() // cancel
         val picture = cameraPicture() ?: return
         val corners = overlay.corners.map { PointF(it.x, it.y) }
         val started = ++generation
-        photo = picture
         busy = true
         overlay.show(picture)
         update()
-        status.text = "Reading the squares..."
+        status.text = "Reading..."
         worker.execute {
-            val before = System.currentTimeMillis()
             var problem: String? = null
-            val occupied = try {
+            val reading = try {
                 model()?.read(picture, corners)
             } catch (e: Throwable) {
                 problem = e.message
                 null
             }
-            val seconds = (System.currentTimeMillis() - before) / 1000.0
+            val previous = last
+            val change = if (reading != null && previous != null) Look.change(previous.flat, reading.flat) else null
             main.post {
                 if (started != generation) return@post
                 busy = false
-                reading = occupied
-                overlay.show(picture, occupied)
-                update()
-                status.text = if (occupied == null) "Reading failed: ${problem ?: "no model"}"
-                else "${occupied.count { it }} squares occupied (%.1f s). Camera button: back to live.".format(seconds)
-                if (occupied != null) then()
+                overlay.show(null)
+                if (reading == null) {
+                    update()
+                    status.text = "Reading failed: ${problem ?: "no model"}"
+                } else {
+                    accept(picture, corners, reading, change)
+                }
             }
         }
     }
 
-    /** Show the board to correct: for the result on screen, or else for a new photo. */
-    private fun report() {
-        if (reading == null) takePhoto { report() } else {
-            board.show(photo ?: return, reading ?: return)
-            board.visibility = View.VISIBLE
-            update()
-            status.text = "Tap squares to change them, then save. Camera button: cancel."
+    private fun accept(picture: Bitmap, corners: List<PointF>, reading: Reading, change: DoubleArray?) {
+        val previous = last
+        if (previous == null || change == null) {
+            game = Game()
+            side = Look.whiteSide(reading.flat)
+            last = reading
+            before = null
+            store.clear()
+        } else {
+            if (Look.nothingMoved(change)) {
+                update()
+                status.text = "Nothing seems to have moved. Press again after the move."
+                return
+            }
+            val found = game.rank(Look.evidence(change), previous.occupied, reading.occupied, side).firstOrNull()
+            if (found == null) return
+            game.play(found)
+            before = previous
+            last = reading
+        }
+        keep(corners)
+        store.picture(picture, corners, game)
+        showMoves()
+        update()
+        if (game.moves.isEmpty()) {
+            status.text = "Game started, White on the ${side.name.lowercase()}. Make a move, then press the camera."
         }
     }
 
-    private fun saveSample() {
-        val picture = photo ?: return
-        val read = board.read ?: return
-        val truth = board.truth ?: return
-        try {
-            samples.save(picture, overlay.corners, read, truth)
-        } catch (e: Exception) {
-            status.text = "Could not save: ${e.message}"
+    private fun keep(corners: List<PointF>) = store.save(game, side, corners, last, before)
+
+    /** The board as the app has it, for the user to correct. */
+    private fun report() {
+        board.show(store.lastPicture(), Game.discs(game.position), side)
+        board.visibility = View.VISIBLE
+        update()
+        status.text = "Tap a square: empty, white, black. Then save. Camera button: cancel."
+    }
+
+    private fun closeBoard() {
+        board.visibility = View.GONE
+        side = store.side() ?: side // a turn that was not saved is dropped
+        update()
+    }
+
+    private fun saveCorrection() {
+        val now = last ?: return
+        val old = before ?: now
+        val evidence = Look.evidence(Look.change(old.flat, now.flat))
+        if (!game.correct(board.discs, evidence, old.occupied, now.occupied, side)) {
+            status.text = "No move gives that board. Check the discs, or cancel with the camera button."
             return
         }
-        val corrected = (0 until 64).count { read[it] != truth[it] }
-        live()
-        status.text = "Saved with $corrected corrected. ${samples.count()} images ready to send."
+        keep(overlay.corners)
+        store.note(game)
+        board.visibility = View.GONE
+        showMoves()
+        update()
     }
 
-    private fun exportSamples() {
-        export.isEnabled = false
-        status.text = "Packing the images..."
+    private fun result() = when {
+        game.moves.isEmpty() || !sanMoves().last().endsWith("#") -> "*"
+        game.moves.size % 2 == 1 -> "1-0"
+        else -> "0-1"
+    }
+
+    private fun pgn(): String {
+        val date = java.text.SimpleDateFormat("yyyy.MM.dd", java.util.Locale.ROOT).format(java.util.Date())
+        return Pgn.write(game.moves, date = date, result = result())
+    }
+
+    /** The notation, and what can be done with it. */
+    private fun sheet(): View {
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        sheetText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTextIsSelectable(true)
+        }
+        fun choice(text: String, action: () -> Unit) = Button(this).apply {
+            this.text = text
+            isAllCaps = false
+            setOnClickListener { action() }
+        }
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(choice("Copy") { copy() })
+            addView(choice("Send to Lichess") { sendToLichess() })
+            addView(choice("Share") { share() })
+            addView(choice("Send photos") { sendPhotos() })
+            addView(choice("New game") { newGame() })
+            addView(choice("Back") { sheet.visibility = View.GONE })
+        }
+        return LinearLayout(this).apply {
+            setBackgroundColor(Color.rgb(20, 20, 20))
+            isClickable = true
+            setPadding(px(24), px(16), px(24), px(16))
+            addView(ScrollView(context).apply { addView(sheetText) }, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(ScrollView(context).apply { addView(buttons) }, LinearLayout.LayoutParams(px(190), -1))
+        }
+    }
+
+    private fun showSheet() {
+        val doubtful = game.moves.indices.firstOrNull { !game.legal(it) }
+        val warning = if (doubtful == null) "" else
+            "\nMove ${doubtful / 2 + 1} has a move marked illegal. Lichess will stop reading there.\n"
+        sheetText.text = pgn() + warning
+        sheet.visibility = View.VISIBLE
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun copy() {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("PGN", pgn()))
+        toast("Copied")
+    }
+
+    private fun share() {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, pgn())
+        startActivity(Intent.createChooser(send, "Share the game"))
+    }
+
+    private fun sendToLichess() {
+        val text = pgn()
+        toast("Sending to Lichess...")
+        thread {
+            try {
+                val connection = URL("https://lichess.org/api/import").openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.outputStream.use { it.write(("pgn=" + URLEncoder.encode(text, "UTF-8")).toByteArray()) }
+                if (connection.responseCode != 200) error("Lichess answered ${connection.responseCode}")
+                val url = JSONObject(connection.inputStream.bufferedReader().readText()).getString("url")
+                main.post { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            } catch (e: Exception) {
+                main.post { toast("Could not send: ${e.message}. Use Copy instead.") }
+            }
+        }
+    }
+
+    /** The game's pictures in a zip, to find out why moves were read wrong. */
+    private fun sendPhotos() {
+        val text = pgn()
+        toast("Packing the photos...")
         worker.execute {
             var problem: String? = null
             val file = try {
-                samples.export()
+                store.export(text)
             } catch (e: Exception) {
                 problem = e.message
                 null
             }
             main.post {
-                export.isEnabled = true
-                update()
-                if (file == null) {
-                    status.text = "Could not export: $problem"
-                    return@post
-                }
-                status.text = "Saved ${file.second} in Downloads."
+                if (file == null) return@post toast("Could not export: $problem")
+                toast("Saved ${file.second} in Downloads")
                 val send = Intent(Intent.ACTION_SEND).setType("application/zip")
                     .putExtra(Intent.EXTRA_STREAM, file.first)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 startActivity(Intent.createChooser(send, "Send ${file.second}"))
             }
         }
+    }
+
+    private fun newGame() {
+        AlertDialog.Builder(this).setMessage("Start a new game? This one is cleared.")
+            .setPositiveButton("New game") { _, _ ->
+                generation++
+                store.clear()
+                game = Game()
+                last = null
+                before = null
+                sheet.visibility = View.GONE
+                showMoves()
+                update()
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     /** What the preview shows on screen. */

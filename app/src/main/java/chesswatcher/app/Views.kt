@@ -5,7 +5,9 @@ import android.graphics.*
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
+import chesswatcher.core.Side
 import chesswatcher.core.Squares
+import chesswatcher.core.viewIndex
 import kotlin.math.hypot
 
 /** The camera picture is 16:9; fill the screen without stretching it. */
@@ -23,19 +25,21 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     val corners = ArrayList<PointF>()
     var onFourth: () -> Unit = {}
     private var photo: Bitmap? = null
-    private var occupied: BooleanArray? = null
+    /** View squares to light up: where the last move went from and to. */
+    var marks: List<Int> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var dragged = -1
     private var placedFourth = false
 
-    val showingPhoto get() = photo != null
-
     override fun onMeasure(w: Int, h: Int) = cover(w, h, ::setMeasuredDimension)
 
-    /** Freeze [photo] on screen; [occupied] is added when it is ready. Null goes back to live. */
-    fun show(photo: Bitmap?, occupied: BooleanArray? = null) {
+    /** Freeze [photo] on screen while it is read. Null goes back to live. */
+    fun show(photo: Bitmap?) {
         this.photo = photo
-        this.occupied = occupied
         invalidate()
     }
 
@@ -58,8 +62,9 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
         if (corners.size == 4) {
             val map = boardMap(true)
             fun point(x: Float, y: Float) = apply(map, x, y)
-            occupied?.forEachIndexed { n, full ->
-                if (!full) return@forEachIndexed
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb(110, 255, 193, 7)
+            for (n in marks) {
                 val x = (n % 8).toFloat()
                 val y = (n / 8).toFloat()
                 val path = Path()
@@ -67,12 +72,7 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
                     if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
                 }
                 path.close()
-                paint.style = Paint.Style.FILL
-                paint.color = Color.argb(110, 255, 193, 7)
                 canvas.drawPath(path, paint)
-                val middle = point(x + 0.5f, y + 0.5f)
-                paint.color = Color.rgb(255, 111, 0)
-                canvas.drawCircle(middle.x, middle.y, 6 * dp, paint)
             }
             paint.color = Color.argb(190, 0, 230, 118)
             paint.strokeWidth = 1.5f * dp
@@ -119,81 +119,90 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
 }
 
 /**
- * For reporting a wrong reading: the photo, and next to it a board as seen from the camera with
- * a disc on each occupied square. Tapping a square changes it.
+ * For putting a wrong reading right: the photo, and next to it a board as seen from the camera
+ * with a white or black disc for each piece. Tapping a square goes from empty to white to
+ * black.
  */
 class BoardView(context: Context) : View(context) {
     private var photo: Bitmap? = null
-    /** What the model said. */
-    var read: BooleanArray? = null
-        private set
-    /** The reading with the corrections made by tapping. */
-    var truth: BooleanArray? = null
+    private var side = Side.NEAR
+    private var original = CharArray(64) { '.' }
+    /** 'w', 'b' or '.' for each chess square, with the user's changes. */
+    var discs = CharArray(64) { '.' }
         private set
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val board = RectF()
 
-    fun show(photo: Bitmap, read: BooleanArray) {
+    fun show(photo: Bitmap?, discs: CharArray, side: Side) {
         this.photo = photo
-        this.read = read
-        truth = read.copyOf()
+        this.side = side
+        original = discs.copyOf()
+        this.discs = discs.copyOf()
         invalidate()
     }
 
-    fun clear() {
-        photo = null
-        read = null
-        truth = null
+    /** The same board seen with White on another side. */
+    fun turn(side: Side) {
+        this.side = side
+        invalidate()
     }
 
+    private fun squareAt(view: Int) = (0 until 64).first { viewIndex(it, side) == view }
+
     override fun onDraw(canvas: Canvas) {
-        val picture = photo ?: return
         val dp = resources.displayMetrics.density
         canvas.drawColor(Color.BLACK)
         // The buttons are on the right, the message at the top.
         val right = width - 118 * dp // clear of the camera button, which cancels
-        val side = minOf(height - 72 * dp, right * 0.6f)
-        board.set(right - side, 60 * dp, right, 60 * dp + side)
+        val length = minOf(height - 72 * dp, right * 0.6f)
+        board.set(right - length, 60 * dp, right, 60 * dp + length)
 
-        val room = board.left - 24 * dp
-        val scale = minOf(room / picture.width, side / picture.height)
-        val w = picture.width * scale
-        val h = picture.height * scale
-        val x = 12 * dp + (room - w) / 2
-        val y = board.centerY() - h / 2
-        canvas.drawBitmap(picture, null, RectF(x, y, x + w, y + h), paint)
+        photo?.let {
+            val room = board.left - 24 * dp
+            val scale = minOf(room / it.width, length / it.height)
+            val w = it.width * scale
+            val h = it.height * scale
+            val x = 12 * dp + (room - w) / 2
+            val y = board.centerY() - h / 2
+            canvas.drawBitmap(it, null, RectF(x, y, x + w, y + h), paint)
+        }
 
-        val cell = side / 8
-        paint.style = Paint.Style.FILL
-        for (n in 0 until 64) {
-            val column = n % 8
-            val row = n / 8
+        val cell = length / 8
+        for (view in 0 until 64) {
+            val column = view % 8
+            val row = view / 8
             val left = board.left + column * cell
             val top = board.top + row * cell
-            paint.color = if ((column + row) % 2 == 0) Color.rgb(240, 217, 181) else Color.rgb(181, 136, 99)
+            val square = squareAt(view)
+            paint.style = Paint.Style.FILL
+            paint.color = if ((square % 8 + square / 8) % 2 == 1) Color.rgb(240, 217, 181) else Color.rgb(181, 136, 99)
             canvas.drawRect(left, top, left + cell, top + cell, paint)
-            val full = truth?.get(n) == true
             // A blue frame marks a square that has been changed.
-            if (full != (read?.get(n) == true)) {
+            if (discs[square] != original[square]) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 3 * dp
                 paint.color = Color.rgb(41, 98, 255)
                 canvas.drawRect(left + 2 * dp, top + 2 * dp, left + cell - 2 * dp, top + cell - 2 * dp, paint)
-                paint.style = Paint.Style.FILL
             }
-            if (full) {
-                paint.color = Color.rgb(33, 33, 33)
-                canvas.drawCircle(left + cell / 2, top + cell / 2, cell * 0.32f, paint)
+            if (discs[square] != '.') {
+                val white = discs[square] == 'w'
+                paint.style = Paint.Style.FILL
+                paint.color = if (white) Color.WHITE else Color.rgb(25, 25, 25)
+                canvas.drawCircle(left + cell / 2, top + cell / 2, cell * 0.33f, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 1.5f * dp
+                paint.color = if (white) Color.rgb(25, 25, 25) else Color.WHITE
+                canvas.drawCircle(left + cell / 2, top + cell / 2, cell * 0.33f, paint)
             }
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val squares = truth ?: return true
         if (event.action == MotionEvent.ACTION_UP && board.contains(event.x, event.y)) {
             val column = ((event.x - board.left) * 8 / board.width()).toInt().coerceIn(0, 7)
             val row = ((event.y - board.top) * 8 / board.height()).toInt().coerceIn(0, 7)
-            squares[row * 8 + column] = !squares[row * 8 + column]
+            val square = squareAt(row * 8 + column)
+            discs[square] = when (discs[square]) { '.' -> 'w'; 'w' -> 'b'; else -> '.' }
             invalidate()
         }
         return true

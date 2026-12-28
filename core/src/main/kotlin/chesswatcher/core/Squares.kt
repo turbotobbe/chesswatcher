@@ -28,8 +28,11 @@ object Squares {
      * The network input: 64 pictures of 3 x 100 x 100 numbers, row by row from the far left
      * square. [pixels] is the photo as ARGB, [corners] as returned by [order].
      */
-    fun cut(pixels: IntArray, width: Int, height: Int, corners: DoubleArray): FloatArray {
-        val flat = flatten(pixels, width, height, corners)
+    fun cut(pixels: IntArray, width: Int, height: Int, corners: DoubleArray) =
+        cut(flatten(pixels, width, height, corners))
+
+    /** The same, from a board already flattened by [flatten]. */
+    fun cut(flat: IntArray): FloatArray {
         val out = FloatArray(64 * 3 * SIDE * SIDE)
         var i = 0
         for (row in 0..7) for (column in 0..7) for (channel in 0..2) {

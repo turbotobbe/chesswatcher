@@ -16,30 +16,59 @@ for p in "30 30" "65 30" "68 75" "27 75"; do
 done
 sleep 8
 dump | grep -o 'text="Tap[^"]*"\|text="Press[^"]*"\|text="Snap[^"]*"\|text="No clear[^"]*"' || true
-button=$(dump | tr '>' '\n' | grep 'content-desc="Take photo"' | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/')
-set -- $button
-echo "button $button"
-adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
-sleep 30
-adb exec-out screencap -p > screen.png
-dump | grep -o 'text="[^"]*"'
-adb logcat -d | grep -E "AndroidRuntime|chesswatcher|ANR in" | tail -30 || true
-# Small copy of the screen for the log.
-python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resize((640, $h * 640 // $w)).save('small.jpg', quality=50)" \
-  && echo SHOT "$(base64 -w0 small.jpg)" || true
-dump | grep -q 'squares occupied'
-# Correct a square, save the image and export it.
-# Report: the bug and save buttons share a place at the top right. Then send.
-# at the top right. uiautomator reports no bounds for buttons
-# that close to the edge, so it is tapped by position.
-corner() { adb shell input tap $((w * 93 / 100)) $((h * $1 / 1000)); }
-corner 115; sleep 3
-adb shell input tap $((w * 65 / 100)) $((h * 55 / 100)); sleep 2
-adb exec-out screencap -p > screen.png
-python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resize((640, $h * 640 // $w)).save('board.jpg', quality=50)" \
-  && echo BOARD "$(base64 -w0 board.jpg)" || true
-corner 115; sleep 3
-dump | grep -o 'text="[^"]\+"'
-dump | grep -q 'Saved with 1 corrected'
-corner 280; sleep 6
-adb shell ls /sdcard/Download | grep chess-samples
+dp=$(adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
+px() { echo $(($1 * dp / 160)); }
+text() { dump | grep -o 'text="[^"]\+"' || true; }
+expect() { text; dump | grep -q "$1"; }
+shot() {
+  adb exec-out screencap -p > screen.png
+  python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resize((640, $h * 640 // $w)).save('small.jpg', quality=50)" \
+    && echo "$1" "$(base64 -w0 small.jpg)" || true
+}
+camera() { adb shell input tap $((w - $(px 60))) $((h / 2)); }
+right() { adb shell input tap $((w - $(px 60))) $1; }
+
+# The starting position, then a picture with nothing moved.
+camera; sleep 30
+expect 'Game started'
+side=$(dump | grep -o 'White on the [a-z]*' | sed 's/.* //')
+camera; sleep 30
+expect 'Nothing seems to have moved'
+
+# Make 1. e4 by correcting the board: e2 from white over black to empty, e4 to white.
+right $(px 46); sleep 3
+square() { # where a chess square is drawn on the board to correct
+  python3 - "$1" "$side" $w $h $dp <<'PY'
+import sys
+name, side = sys.argv[1], sys.argv[2]
+w, h, dpi = map(int, sys.argv[3:])
+dp = dpi / 160
+f, r = 'abcdefgh'.index(name[0]), int(name[1]) - 1
+row, col = {'near': (7 - r, f), 'left': (f, r), 'far': (r, 7 - f), 'right': (7 - f, 7 - r)}[side]
+right = w - 118 * dp
+length = min(h - 72 * dp, right * 0.6)
+print(int(right - length + (col + .5) * length / 8), int(60 * dp + (row + .5) * length / 8))
+PY
+}
+adb shell input tap $(square e2); sleep 1
+adb shell input tap $(square e2); sleep 1
+adb shell input tap $(square e4); sleep 1
+shot BOARD
+right $(px 46); sleep 4
+expect '1\. e4'
+shot SHOT
+
+# The game survives the app being closed.
+adb shell am force-stop chesswatcher.squares
+adb shell am start -W -n chesswatcher.squares/chesswatcher.app.MainActivity
+sleep 12
+expect 'Game restored'
+
+# Done: the notation, and the photos as a zip.
+right $((h - $(px 110))); sleep 3
+expect '1\. e4'
+shot SHEET
+set -- $(dump | tr '>' '\n' | grep 'text="Send photos"' | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/')
+adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 8
+adb shell ls /sdcard/Download | grep chess-game
+adb logcat -d | grep -E "FATAL|AndroidRuntime: " | grep -i chesswatcher || true

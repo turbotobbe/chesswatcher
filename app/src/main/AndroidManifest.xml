@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.camera" />
-    <application android:label="Board squares">
+    <application android:label="Chess recorder">
         <activity
             android:name=".MainActivity"
             android:exported="true"
