@@ -25,9 +25,11 @@ installs as **Board squares**, next to the earlier app.
 
 ## Collect test images
 
-1. After a photo, tap every square that was read wrong. It turns blue.
-2. Press the blue save button. Save correct readings too, not only wrong ones.
-3. Back in live view, the purple button packs the saved images into a zip in Downloads and
+1. When you see an error, press the orange bug button (in live view it takes a new photo).
+2. A board shows a disc on each square the model read as occupied. Tap the wrong squares to
+   change them.
+3. Press the blue save button.
+4. Back in live view, the purple button packs the saved images into a zip in Downloads and
    offers to share it.
 
 The zip holds each photo with its corners, the model's reading and the corrected answer. These

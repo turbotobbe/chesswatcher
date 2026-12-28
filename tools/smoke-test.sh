@@ -29,12 +29,17 @@ python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resiz
   && echo SHOT "$(base64 -w0 small.jpg)" || true
 dump | grep -q 'squares occupied'
 # Correct a square, save the image and export it.
-# Save and send share a place at the top right. uiautomator reports no bounds for buttons
+# Report: the bug and save buttons share a place at the top right. Then send.
+# at the top right. uiautomator reports no bounds for buttons
 # that close to the edge, so it is tapped by position.
-corner() { adb shell input tap $((w * 93 / 100)) $((h * 115 / 1000)); }
-adb shell input tap $((w / 2)) $((h / 2)); sleep 2
-corner; sleep 3
+corner() { adb shell input tap $((w * 93 / 100)) $((h * $1 / 1000)); }
+corner 115; sleep 3
+adb shell input tap $((w * 65 / 100)) $((h * 55 / 100)); sleep 2
+adb exec-out screencap -p > screen.png
+python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resize((640, $h * 640 // $w)).save('board.jpg', quality=50)" \
+  && echo BOARD "$(base64 -w0 board.jpg)" || true
+corner 115; sleep 3
 dump | grep -o 'text="[^"]\+"'
 dump | grep -q 'Saved with 1 corrected'
-corner; sleep 6
+corner 280; sleep 6
 adb shell ls /sdcard/Download | grep chess-samples

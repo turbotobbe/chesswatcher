@@ -19,16 +19,23 @@ import android.widget.ImageButton
 import android.widget.TextView
 import java.util.concurrent.Executors
 
-/** Set up: tap the four corners. Then the camera button shows which squares are occupied. */
+/**
+ * Set up: tap the four corners. Then the camera button shows which squares are occupied, and
+ * the bug button saves a wrong reading together with the right answer.
+ */
 class MainActivity : Activity() {
     private lateinit var preview: PreviewView
     private lateinit var overlay: OverlayView
     private lateinit var status: TextView
     private lateinit var shoot: ImageButton
+    private lateinit var bug: ImageButton
     private lateinit var save: ImageButton
+    private lateinit var reset: ImageButton
+    private lateinit var board: BoardView
     private lateinit var export: ImageButton
     private lateinit var samples: Samples
-    private var photo: Bitmap? = null
+    private var photo: Bitmap? = null // the frozen picture, or null while live
+    private var reading: BooleanArray? = null // what the model said about it
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var model: Occupancy? = null // used on the worker thread only
@@ -58,24 +65,30 @@ class MainActivity : Activity() {
             val dp = resources.displayMetrics.density
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
         }
-        shoot = button("Take photo", R.drawable.ic_camera, "#2E7D32") { if (overlay.showingPhoto) live() else takePhoto() }
-        val reset = button("Reset", R.drawable.ic_reset, "#C62828") {
+        shoot = button("Take photo", R.drawable.ic_camera, "#2E7D32") { if (photo != null) live() else takePhoto() }
+        reset = button("Reset", R.drawable.ic_reset, "#C62828") {
             overlay.corners.clear()
             live()
         }
         samples = Samples(this)
-        save = button("Save for testing", R.drawable.ic_save, "#1565C0") { saveSample() }
+        bug = button("Report a wrong reading", R.drawable.ic_bug, "#EF6C00") { report() }
+        save = button("Save", R.drawable.ic_save, "#1565C0") { saveSample() }
+        board = BoardView(this).apply { visibility = View.GONE }
         export = button("Send saved images", R.drawable.ic_send, "#6A1B9A") { exportSamples() }
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        root.addView(board, FrameLayout.LayoutParams(-1, -1))
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT).apply { setMargins(px(12), px(12), px(100), 0) })
         root.addView(shoot, FrameLayout.LayoutParams(px(80), px(80), Gravity.RIGHT or Gravity.CENTER_VERTICAL).apply { rightMargin = px(20) })
         root.addView(reset, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.BOTTOM).apply { setMargins(0, 0, px(34), px(20)) })
-        root.addView(save, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.TOP).apply { setMargins(0, px(20), px(34), 0) })
-        root.addView(export, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.TOP).apply { setMargins(0, px(20), px(34), 0) })
+        fun atTop(view: View, top: Int) = root.addView(view, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.TOP)
+            .apply { setMargins(0, px(top), px(34), 0) })
+        atTop(bug, 20)
+        atTop(save, 20)
+        atTop(export, 84)
         setContentView(root)
         update()
         worker.execute { model() }
@@ -113,15 +126,17 @@ class MainActivity : Activity() {
         return model
     }
 
-    /** The message and camera button for the current step. */
+    /** The buttons and message for the current step. */
     private fun update() {
         val ready = overlay.corners.size == 4
+        val reporting = board.visibility == View.VISIBLE
         shoot.isEnabled = ready && !busy
         shoot.alpha = if (shoot.isEnabled) 1f else 0.35f
-        // The same place: save while a result is shown, send while live.
-        save.visibility = if (overlay.occupied != null) View.VISIBLE else View.GONE
-        export.visibility = if (!overlay.showingPhoto && samples.count() > 0) View.VISIBLE else View.GONE
-        if (overlay.showingPhoto) return
+        bug.visibility = if (ready && !reporting && !busy) View.VISIBLE else View.GONE
+        save.visibility = if (reporting) View.VISIBLE else View.GONE
+        reset.visibility = if (reporting) View.GONE else View.VISIBLE
+        export.visibility = if (photo == null && samples.count() > 0) View.VISIBLE else View.GONE
+        if (photo != null) return
         status.text = if (ready) "Press the camera button. Drag a corner to adjust, or reset."
         else "Tap the four corners of the playing squares (${overlay.corners.size} of 4)"
     }
@@ -129,6 +144,10 @@ class MainActivity : Activity() {
     private fun live() {
         generation++
         busy = false
+        photo = null
+        reading = null
+        board.clear()
+        board.visibility = View.GONE
         overlay.show(null)
         update()
     }
@@ -158,20 +177,21 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun takePhoto() {
-        val photo = cameraPicture() ?: return
+    /** Freeze and read the picture; [then] is told what the model said. */
+    private fun takePhoto(then: () -> Unit = {}) {
+        val picture = cameraPicture() ?: return
         val corners = overlay.corners.map { PointF(it.x, it.y) }
         val started = ++generation
-        this.photo = photo
+        photo = picture
         busy = true
-        overlay.show(photo)
+        overlay.show(picture)
         update()
         status.text = "Reading the squares..."
         worker.execute {
             val before = System.currentTimeMillis()
             var problem: String? = null
             val occupied = try {
-                model()?.read(photo, corners)
+                model()?.read(picture, corners)
             } catch (e: Throwable) {
                 problem = e.message
                 null
@@ -180,18 +200,30 @@ class MainActivity : Activity() {
             main.post {
                 if (started != generation) return@post
                 busy = false
-                overlay.show(photo, occupied)
+                reading = occupied
+                overlay.show(picture, occupied)
                 update()
                 status.text = if (occupied == null) "Reading failed: ${problem ?: "no model"}"
-                else "${occupied.count { it }} squares occupied (%.1f s). Tap a wrong square to correct it, then save.".format(seconds)
+                else "${occupied.count { it }} squares occupied (%.1f s). Camera button: back to live.".format(seconds)
+                if (occupied != null) then()
             }
+        }
+    }
+
+    /** Show the board to correct: for the result on screen, or else for a new photo. */
+    private fun report() {
+        if (reading == null) takePhoto { report() } else {
+            board.show(photo ?: return, reading ?: return)
+            board.visibility = View.VISIBLE
+            update()
+            status.text = "Tap squares to change them, then save. Camera button: cancel."
         }
     }
 
     private fun saveSample() {
         val picture = photo ?: return
-        val read = overlay.read ?: return
-        val truth = overlay.occupied ?: return
+        val read = board.read ?: return
+        val truth = board.truth ?: return
         try {
             samples.save(picture, overlay.corners, read, truth)
         } catch (e: Exception) {

@@ -23,11 +23,7 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     val corners = ArrayList<PointF>()
     var onFourth: () -> Unit = {}
     private var photo: Bitmap? = null
-    var occupied: BooleanArray? = null
-        private set
-    /** What the model said, before any corrections by hand. */
-    var read: BooleanArray? = null
-        private set
+    private var occupied: BooleanArray? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var dragged = -1
     private var placedFourth = false
@@ -39,8 +35,7 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     /** Freeze [photo] on screen; [occupied] is added when it is ready. Null goes back to live. */
     fun show(photo: Bitmap?, occupied: BooleanArray? = null) {
         this.photo = photo
-        this.occupied = occupied?.copyOf()
-        read = occupied
+        this.occupied = occupied
         invalidate()
     }
 
@@ -64,8 +59,7 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
             val map = boardMap(true)
             fun point(x: Float, y: Float) = apply(map, x, y)
             occupied?.forEachIndexed { n, full ->
-                val corrected = full != read?.get(n)
-                if (!full && !corrected) return@forEachIndexed
+                if (!full) return@forEachIndexed
                 val x = (n % 8).toFloat()
                 val y = (n / 8).toFloat()
                 val path = Path()
@@ -74,12 +68,11 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
                 }
                 path.close()
                 paint.style = Paint.Style.FILL
-                // Blue marks a square corrected by hand.
-                paint.color = if (corrected) Color.argb(130, 41, 121, 255) else Color.argb(110, 255, 193, 7)
+                paint.color = Color.argb(110, 255, 193, 7)
                 canvas.drawPath(path, paint)
                 val middle = point(x + 0.5f, y + 0.5f)
-                paint.color = if (corrected) Color.rgb(41, 98, 255) else Color.rgb(255, 111, 0)
-                if (full) canvas.drawCircle(middle.x, middle.y, 6 * dp, paint)
+                paint.color = Color.rgb(255, 111, 0)
+                canvas.drawCircle(middle.x, middle.y, 6 * dp, paint)
             }
             paint.color = Color.argb(190, 0, 230, 118)
             paint.strokeWidth = 1.5f * dp
@@ -99,19 +92,7 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (photo != null) {
-            // Tapping a square of the result corrects it.
-            val full = occupied ?: return true
-            if (event.action == MotionEvent.ACTION_UP) {
-                val p = apply(boardMap(false), event.x, event.y)
-                if (p.x >= 0 && p.x < 8 && p.y >= 0 && p.y < 8) {
-                    val n = p.y.toInt() * 8 + p.x.toInt()
-                    full[n] = !full[n]
-                    invalidate()
-                }
-            }
-            return true
-        }
+        if (photo != null) return true
         val reach = 32 * resources.displayMetrics.density
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {
@@ -132,6 +113,88 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
                 placedFourth = false
                 onFourth()
             }
+        }
+        return true
+    }
+}
+
+/**
+ * For reporting a wrong reading: the photo, and next to it a board as seen from the camera with
+ * a disc on each occupied square. Tapping a square changes it.
+ */
+class BoardView(context: Context) : View(context) {
+    private var photo: Bitmap? = null
+    /** What the model said. */
+    var read: BooleanArray? = null
+        private set
+    /** The reading with the corrections made by tapping. */
+    var truth: BooleanArray? = null
+        private set
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val board = RectF()
+
+    fun show(photo: Bitmap, read: BooleanArray) {
+        this.photo = photo
+        this.read = read
+        truth = read.copyOf()
+        invalidate()
+    }
+
+    fun clear() {
+        photo = null
+        read = null
+        truth = null
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val picture = photo ?: return
+        val dp = resources.displayMetrics.density
+        canvas.drawColor(Color.BLACK)
+        // The buttons are on the right, the message at the top.
+        val right = width - 100 * dp
+        val side = minOf(height - 72 * dp, right * 0.6f)
+        board.set(right - side, 60 * dp, right, 60 * dp + side)
+
+        val room = board.left - 24 * dp
+        val scale = minOf(room / picture.width, side / picture.height)
+        val w = picture.width * scale
+        val h = picture.height * scale
+        val x = 12 * dp + (room - w) / 2
+        val y = board.centerY() - h / 2
+        canvas.drawBitmap(picture, null, RectF(x, y, x + w, y + h), paint)
+
+        val cell = side / 8
+        paint.style = Paint.Style.FILL
+        for (n in 0 until 64) {
+            val column = n % 8
+            val row = n / 8
+            val left = board.left + column * cell
+            val top = board.top + row * cell
+            paint.color = if ((column + row) % 2 == 0) Color.rgb(240, 217, 181) else Color.rgb(181, 136, 99)
+            canvas.drawRect(left, top, left + cell, top + cell, paint)
+            val full = truth?.get(n) == true
+            // A blue frame marks a square that has been changed.
+            if (full != (read?.get(n) == true)) {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3 * dp
+                paint.color = Color.rgb(41, 98, 255)
+                canvas.drawRect(left + 2 * dp, top + 2 * dp, left + cell - 2 * dp, top + cell - 2 * dp, paint)
+                paint.style = Paint.Style.FILL
+            }
+            if (full) {
+                paint.color = Color.rgb(33, 33, 33)
+                canvas.drawCircle(left + cell / 2, top + cell / 2, cell * 0.32f, paint)
+            }
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val squares = truth ?: return true
+        if (event.action == MotionEvent.ACTION_UP && board.contains(event.x, event.y)) {
+            val column = ((event.x - board.left) * 8 / board.width()).toInt().coerceIn(0, 7)
+            val row = ((event.y - board.top) * 8 / board.height()).toInt().coerceIn(0, 7)
+            squares[row * 8 + column] = !squares[row * 8 + column]
+            invalidate()
         }
         return true
     }
