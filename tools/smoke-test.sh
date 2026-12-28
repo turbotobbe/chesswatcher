@@ -28,12 +28,11 @@ shot() {
 camera() { adb shell input tap $((w - $(px 60))) $((h / 2)); }
 right() { adb shell input tap $((w - $(px 60))) $1; }
 
-# The starting position, then a picture with nothing moved.
+# The starting position. (The emulator's scene has a moving screen, so a second picture
+# here would not be a test of "nothing moved"; the logic tests cover that.)
 camera; sleep 30
 expect 'Game started'
 side=$(dump | grep -o 'White on the [a-z]*' | sed 's/.* //')
-camera; sleep 30
-expect 'Nothing seems to have moved'
 
 # Make 1. e4 by correcting the board: e2 from white over black to empty, e4 to white.
 right $(px 46); sleep 3
@@ -72,3 +71,11 @@ set -- $(dump | tr '>' '\n' | grep 'text="Send photos"' | sed 's/.*bounds="\[\([
 adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); sleep 8
 adb shell ls /sdcard/Download | grep chess-game
 adb logcat -d | grep -E "FATAL|AndroidRuntime: " | grep -i chesswatcher || true
+
+# A picture after a move still works on a restored game.
+adb shell input keyevent 4; sleep 3
+adb shell am start -W -n chesswatcher.squares/chesswatcher.app.MainActivity; sleep 8
+camera; sleep 30
+text
+adb logcat -d | grep -E "FATAL" -A8 | tail -20
+! adb logcat -d | grep -q "FATAL EXCEPTION"
