@@ -33,8 +33,10 @@ python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resiz
   && echo SHOT "$(base64 -w0 small.jpg)" || true
 dump | grep -q 'squares occupied'
 # Correct a square, save the image and export it.
+set -x
 adb shell input tap $((w / 2)) $((h / 2)); sleep 2
 tap "Save for testing"; sleep 3
+dump | grep -o 'text="[^"]\+"\|content-desc="[^"]\+"[^>]*'
 dump | grep -q 'Saved with 1 corrected'
 tap "Send saved images"; sleep 6
 adb shell ls /sdcard/Download | grep chess-samples
