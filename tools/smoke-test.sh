@@ -21,6 +21,10 @@ set -- $button
 echo "button $button"
 adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 sleep 30
+tap() { # tap the button with this description
+  set -- $(dump | tr '>' '\n' | grep "content-desc=\"$1\"" | sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/')
+  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
 adb exec-out screencap -p > screen.png
 dump | grep -o 'text="[^"]*"'
 adb logcat -d | grep -E "AndroidRuntime|chesswatcher|ANR in" | tail -30 || true
@@ -28,3 +32,9 @@ adb logcat -d | grep -E "AndroidRuntime|chesswatcher|ANR in" | tail -30 || true
 python3 -c "from PIL import Image; Image.open('screen.png').convert('RGB').resize((640, $h * 640 // $w)).save('small.jpg', quality=50)" \
   && echo SHOT "$(base64 -w0 small.jpg)" || true
 dump | grep -q 'squares occupied'
+# Correct a square, save the image and export it.
+adb shell input tap $((w / 2)) $((h / 2)); sleep 2
+tap "Save for testing"; sleep 3
+dump | grep -q 'Saved with 1 corrected'
+tap "Send saved images"; sleep 6
+adb shell ls /sdcard/Download | grep chess-samples

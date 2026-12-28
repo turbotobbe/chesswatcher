@@ -23,7 +23,11 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     val corners = ArrayList<PointF>()
     var onFourth: () -> Unit = {}
     private var photo: Bitmap? = null
-    private var occupied: BooleanArray? = null
+    var occupied: BooleanArray? = null
+        private set
+    /** What the model said, before any corrections by hand. */
+    var read: BooleanArray? = null
+        private set
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var dragged = -1
     private var placedFourth = false
@@ -35,25 +39,33 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     /** Freeze [photo] on screen; [occupied] is added when it is ready. Null goes back to live. */
     fun show(photo: Bitmap?, occupied: BooleanArray? = null) {
         this.photo = photo
-        this.occupied = occupied
+        this.occupied = occupied?.copyOf()
+        read = occupied
         invalidate()
+    }
+
+    /** Board units (x from the left, y from the far side, 0..8) to screen points, or back. */
+    private fun boardMap(toScreen: Boolean): DoubleArray {
+        val tapped = DoubleArray(8) { (if (it % 2 == 0) corners[it / 2].x else corners[it / 2].y).toDouble() }
+        val screen = Squares.order(tapped)
+        val board = doubleArrayOf(0.0, 8.0, 8.0, 8.0, 8.0, 0.0, 0.0, 0.0)
+        return if (toScreen) Squares.homography(board, screen) else Squares.homography(screen, board)
+    }
+
+    private fun apply(map: DoubleArray, x: Float, y: Float): PointF {
+        val w = map[6] * x + map[7] * y + 1
+        return PointF(((map[0] * x + map[1] * y + map[2]) / w).toFloat(), ((map[3] * x + map[4] * y + map[5]) / w).toFloat())
     }
 
     override fun onDraw(canvas: Canvas) {
         val dp = resources.displayMetrics.density
         photo?.let { canvas.drawBitmap(it, null, Rect(0, 0, width, height), paint) }
         if (corners.size == 4) {
-            // Board units, x from the left, y from the far side, to screen points.
-            val tapped = DoubleArray(8) { (if (it % 2 == 0) corners[it / 2].x else corners[it / 2].y).toDouble() }
-            val map = Squares.homography(
-                doubleArrayOf(0.0, 8.0, 8.0, 8.0, 8.0, 0.0, 0.0, 0.0), Squares.order(tapped)
-            )
-            fun point(x: Float, y: Float): PointF {
-                val w = map[6] * x + map[7] * y + 1
-                return PointF(((map[0] * x + map[1] * y + map[2]) / w).toFloat(), ((map[3] * x + map[4] * y + map[5]) / w).toFloat())
-            }
+            val map = boardMap(true)
+            fun point(x: Float, y: Float) = apply(map, x, y)
             occupied?.forEachIndexed { n, full ->
-                if (!full) return@forEachIndexed
+                val corrected = full != read?.get(n)
+                if (!full && !corrected) return@forEachIndexed
                 val x = (n % 8).toFloat()
                 val y = (n / 8).toFloat()
                 val path = Path()
@@ -62,11 +74,12 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
                 }
                 path.close()
                 paint.style = Paint.Style.FILL
-                paint.color = Color.argb(110, 255, 193, 7)
+                // Blue marks a square corrected by hand.
+                paint.color = if (corrected) Color.argb(130, 41, 121, 255) else Color.argb(110, 255, 193, 7)
                 canvas.drawPath(path, paint)
                 val middle = point(x + 0.5f, y + 0.5f)
-                paint.color = Color.rgb(255, 111, 0)
-                canvas.drawCircle(middle.x, middle.y, 6 * dp, paint)
+                paint.color = if (corrected) Color.rgb(41, 98, 255) else Color.rgb(255, 111, 0)
+                if (full) canvas.drawCircle(middle.x, middle.y, 6 * dp, paint)
             }
             paint.color = Color.argb(190, 0, 230, 118)
             paint.strokeWidth = 1.5f * dp
@@ -86,7 +99,19 @@ class OverlayView(context: Context, private val onChange: () -> Unit) : View(con
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (photo != null) return true
+        if (photo != null) {
+            // Tapping a square of the result corrects it.
+            val full = occupied ?: return true
+            if (event.action == MotionEvent.ACTION_UP) {
+                val p = apply(boardMap(false), event.x, event.y)
+                if (p.x >= 0 && p.x < 8 && p.y >= 0 && p.y < 8) {
+                    val n = p.y.toInt() * 8 + p.x.toInt()
+                    full[n] = !full[n]
+                    invalidate()
+                }
+            }
+            return true
+        }
         val reach = 32 * resources.displayMetrics.density
         when (event.action) {
             MotionEvent.ACTION_DOWN -> {

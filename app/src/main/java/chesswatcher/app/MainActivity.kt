@@ -3,6 +3,7 @@ package chesswatcher.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.*
@@ -24,6 +25,10 @@ class MainActivity : Activity() {
     private lateinit var overlay: OverlayView
     private lateinit var status: TextView
     private lateinit var shoot: ImageButton
+    private lateinit var save: ImageButton
+    private lateinit var export: ImageButton
+    private lateinit var samples: Samples
+    private var photo: Bitmap? = null
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var model: Occupancy? = null // used on the worker thread only
@@ -58,6 +63,9 @@ class MainActivity : Activity() {
             overlay.corners.clear()
             live()
         }
+        samples = Samples(this)
+        save = button("Save for testing", R.drawable.ic_save, "#1565C0") { saveSample() }
+        export = button("Send saved images", R.drawable.ic_send, "#6A1B9A") { exportSamples() }
         val dp = resources.displayMetrics.density
         fun px(v: Int) = (v * dp).toInt()
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -66,6 +74,8 @@ class MainActivity : Activity() {
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT).apply { setMargins(px(12), px(12), px(100), 0) })
         root.addView(shoot, FrameLayout.LayoutParams(px(80), px(80), Gravity.RIGHT or Gravity.CENTER_VERTICAL).apply { rightMargin = px(20) })
         root.addView(reset, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.BOTTOM).apply { setMargins(0, 0, px(34), px(20)) })
+        root.addView(save, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.TOP).apply { setMargins(0, px(20), px(34), 0) })
+        root.addView(export, FrameLayout.LayoutParams(px(52), px(52), Gravity.RIGHT or Gravity.TOP).apply { setMargins(0, px(20), px(34), 0) })
         setContentView(root)
         update()
         worker.execute { model() }
@@ -108,6 +118,9 @@ class MainActivity : Activity() {
         val ready = overlay.corners.size == 4
         shoot.isEnabled = ready && !busy
         shoot.alpha = if (shoot.isEnabled) 1f else 0.35f
+        // The same place: save while a result is shown, send while live.
+        save.visibility = if (overlay.occupied != null) View.VISIBLE else View.GONE
+        export.visibility = if (!overlay.showingPhoto && samples.count() > 0) View.VISIBLE else View.GONE
         if (overlay.showingPhoto) return
         status.text = if (ready) "Press the camera button. Drag a corner to adjust, or reset."
         else "Tap the four corners of the playing squares (${overlay.corners.size} of 4)"
@@ -149,6 +162,7 @@ class MainActivity : Activity() {
         val photo = cameraPicture() ?: return
         val corners = overlay.corners.map { PointF(it.x, it.y) }
         val started = ++generation
+        this.photo = photo
         busy = true
         overlay.show(photo)
         update()
@@ -169,7 +183,49 @@ class MainActivity : Activity() {
                 overlay.show(photo, occupied)
                 update()
                 status.text = if (occupied == null) "Reading failed: ${problem ?: "no model"}"
-                else "${occupied.count { it }} squares occupied (%.1f s). Camera button: back to live.".format(seconds)
+                else "${occupied.count { it }} squares occupied (%.1f s). Tap a wrong square to correct it, then save.".format(seconds)
+            }
+        }
+    }
+
+    private fun saveSample() {
+        val picture = photo ?: return
+        val read = overlay.read ?: return
+        val truth = overlay.occupied ?: return
+        try {
+            samples.save(picture, overlay.corners, read, truth)
+        } catch (e: Exception) {
+            status.text = "Could not save: ${e.message}"
+            return
+        }
+        val corrected = (0 until 64).count { read[it] != truth[it] }
+        live()
+        status.text = "Saved with $corrected corrected. ${samples.count()} images ready to send."
+    }
+
+    private fun exportSamples() {
+        export.isEnabled = false
+        status.text = "Packing the images..."
+        worker.execute {
+            var problem: String? = null
+            val file = try {
+                samples.export()
+            } catch (e: Exception) {
+                problem = e.message
+                null
+            }
+            main.post {
+                export.isEnabled = true
+                update()
+                if (file == null) {
+                    status.text = "Could not export: $problem"
+                    return@post
+                }
+                status.text = "Saved ${file.second} in Downloads."
+                val send = Intent(Intent.ACTION_SEND).setType("application/zip")
+                    .putExtra(Intent.EXTRA_STREAM, file.first)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                startActivity(Intent.createChooser(send, "Send ${file.second}"))
             }
         }
     }

@@ -20,7 +20,7 @@ class Gray(val width: Int, val height: Int, val pixels: FloatArray) {
 
 /**
  * Moves roughly placed board corners onto the real edges between dark and light squares.
- * Corners are x,y pairs in the order a1, h1, h8, a8.
+ * Corners are x,y pairs going around the board; [snap] assumes the first one is a dark square.
  */
 object GridSnap {
     class Result(val corners: DoubleArray, val score: Double)
@@ -82,6 +82,18 @@ object GridSnap {
             total += ((samples[1] + samples[2] + samples[3]) / 3).coerceIn(-LIMIT, LIMIT)
         }
         return total / (7 * 8 * 2)
+    }
+
+    /**
+     * [snap] for a camera on any side of the board: tries both colourings, whichever corner is
+     * dark. [start] goes around the board; the result keeps its order.
+     */
+    fun snapAnySide(picture: Gray, start: DoubleArray): Result {
+        val asGiven = snap(picture, start)
+        // Starting one corner later swaps which squares count as dark.
+        val turned = snap(picture, DoubleArray(8) { start[(it + 2) % 8] })
+        if (asGiven.score >= turned.score) return asGiven
+        return Result(DoubleArray(8) { turned.corners[(it + 6) % 8] }, turned.score)
     }
 
     fun snap(picture: Gray, start: DoubleArray): Result {

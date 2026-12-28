@@ -8,10 +8,10 @@ android {
     defaultConfig {
         // Its own id, so it installs next to the earlier app instead of replacing it.
         applicationId = "chesswatcher.squares"
-        minSdk = 27
+        minSdk = 29
         targetSdk = 34
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.1"
+        versionName = "0.2"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
     signingConfigs {

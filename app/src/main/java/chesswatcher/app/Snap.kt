@@ -20,7 +20,7 @@ fun snapCorners(picture: Bitmap, corners: List<PointF>): List<PointF>? {
         0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c)
     })
     val start = DoubleArray(8) { i -> (if (i % 2 == 0) corners[i / 2].x else corners[i / 2].y).toDouble() * scale }
-    val found = GridSnap.snap(gray, start)
+    val found = GridSnap.snapAnySide(gray, start)
     if (found.score < GridSnap.GOOD_SCORE) return null
     return List(4) { PointF((found.corners[2 * it] / scale).toFloat(), (found.corners[2 * it + 1] / scale).toFloat()) }
 }
