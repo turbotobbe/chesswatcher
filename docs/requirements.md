@@ -10,6 +10,8 @@ Find out whether the chesscog pretrained occupancy model works on a phone, with 
 - Setup: tap the four board corners; the grid snaps to the real board; corners can be dragged.
 - A reset button that starts the setup again.
 - A button with a camera icon that takes a photo.
+- The camera mostly stands at the side of the board; snapping works from any side.
+- Wrong squares can be corrected by tapping, and saved images can be sent as a zip for testing.
 - From the photo, work out which of the 64 squares are occupied, on the phone.
 
 Nothing else: no piece types, no game following, no saving or export.

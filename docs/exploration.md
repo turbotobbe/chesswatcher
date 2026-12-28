@@ -21,5 +21,15 @@ See [results](../knowledge/paper/results.md). That is one set and 27 photos.
 - On one photo of our own board it read all 64 squares correctly (corners marked by hand).
   The app's own Kotlin cropping, with snapped corners, gave the same 64 answers on that photo.
 - The app runs on an Android emulator: corners, photo and model all work (3.5 s per photo
-  there). Not yet tried on a real phone.
+  there). Not yet tried on a real phone at that point.
+- First try on a phone (27 Dec): many squares were wrong, for example a dark pawn behind a
+  dark bishop, and a light pawn on a light square.
+
+## Using the game to correct the reading (idea, not built)
+
+The starting position is known and each turn allows only a few dozen legal moves. Pick the legal
+move whose expected occupancy fits the model's probabilities best, instead of trusting single
+squares. Captures can be ambiguous from occupancy alone (the target stays occupied), so the
+look of the target square is needed too. The app on `master` already matches changes against
+legal moves.
 - See [reusing chesscog on a phone](../knowledge/code/reuse-on-android.md).

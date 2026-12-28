@@ -23,6 +23,16 @@ installs as **Board squares**, next to the earlier app.
 3. Press the camera button. Occupied squares are marked on the photo. Press again to go back.
 4. The red button resets the corners.
 
+## Collect test images
+
+1. After a photo, tap every square that was read wrong. It turns blue.
+2. Press the blue save button. Save correct readings too, not only wrong ones.
+3. Back in live view, the purple button packs the saved images into a zip in Downloads and
+   offers to share it.
+
+The zip holds each photo with its corners, the model's reading and the corrected answer. These
+photos are not to be committed here; the repository is public.
+
 ## Build
 
 GitHub Actions builds on every push: it downloads the pretrained model, converts it to ONNX
@@ -36,7 +46,7 @@ The model learned from rendered images, so copy their camera:
 
 | | Aim for |
 | --- | --- |
-| Side | Behind one of the players, roughly centred. Not at the side of the board |
+| Side | Any side of the board, roughly centred on it |
 | Angle | 45 to 60 degrees above the table |
 | Distance | About 11 square widths from the centre of the board |
 | Aim | At the centre of the board |
@@ -44,8 +54,9 @@ The model learned from rendered images, so copy their camera:
 | Light | Even light without strong glare |
 
 With 5 cm squares that is about **55 cm from the centre, 40 to 50 cm above the board, and
-10 to 20 cm behind your edge of it**. Scale this to your own square size. The app expects
-the camera behind a player (White or Black), not at the side.
+10 to 20 cm behind your edge of it**. Scale this to your own square size. The camera
+may also stand at the side of the board, which is how we mostly use it; see that the chess
+clock does not block the view.
 
 The angle, distance and side come from the paper's image renderer (which used 1200 x 800
 images); framing margin and glare are our own advice. None of it is tested with our app yet.
